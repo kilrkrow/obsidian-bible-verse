@@ -142,12 +142,13 @@ export class VerseCache {
    * read is never removed; that is checked again right before each removal, as
    * is the file's time, so a verse saved while the sweep runs survives it. One
    * file that cannot be stat-ed or removed is skipped, not fatal. Overlapping
-   * calls share one sweep.
+   * calls share one sweep (the first call's `maxRemovals` applies).
+   * `maxRemovals` caps the files removed in this sweep, oldest first.
    */
-  prune(): Promise<number> {
+  prune(maxRemovals = Infinity): Promise<number> {
     if (this.disposed) return Promise.resolve(0);
     if (!this.pruning) {
-      this.pruning = this.sweep()
+      this.pruning = this.sweep(maxRemovals)
         .catch(() => 0)
         .finally(() => {
           this.pruning = null;
@@ -162,7 +163,7 @@ export class VerseCache {
     return this.cache.has(k) || this.reading.has(k);
   }
 
-  private async sweep(): Promise<number> {
+  private async sweep(maxRemovals: number): Promise<number> {
     if (!isPluginCacheDirOf(this.plugin, this.cacheDir)) return 0;
     const adapter = this.plugin.app.vault.adapter;
 
@@ -196,7 +197,8 @@ export class VerseCache {
     const protectedKeys = new Set<string>();
     for (const k of this.cache.keys()) protectedKeys.add(k);
     for (const k of this.reading.keys()) protectedKeys.add(k);
-    const plan = planPrune(files, Date.now(), DEFAULT_PRUNE_POLICY, protectedKeys);
+    // The plan is oldest first, so a cap keeps the oldest.
+    const plan = planPrune(files, Date.now(), DEFAULT_PRUNE_POLICY, protectedKeys).slice(0, Math.max(0, maxRemovals));
     const planned = new Map(files.map((f) => [f.path, f.mtime]));
 
     let removed = 0;

@@ -30,6 +30,14 @@ export const PRUNE_INTERVAL_MS = DAY_MS;
  */
 export const PRUNE_DEFER_MS = 30_000;
 
+/**
+ * One automatic sweep removes at most this many files; the rest wait for the
+ * next day's sweep. It bounds the damage if the clock jumps forward and every
+ * saved verse suddenly looks old. The manual "Prune verse cache now" has no
+ * such limit: the user asked for it.
+ */
+export const PRUNE_MAX_REMOVALS_AUTO = 500;
+
 export interface PrunePolicy {
   maxAgeMs: number;
   maxFiles: number;
@@ -127,6 +135,8 @@ export function planPrune(
   for (const f of all) {
     const name = baseName(f.path);
     if (!name.endsWith(".json")) continue;
+    // Unknown age: never removed. Such files still count toward the cap below,
+    // so a folder made only of them cannot shrink; that is the safe direction.
     if (!Number.isFinite(f.mtime) || f.mtime <= 0) continue;
     if (protectedLower.has(keyOfFileName(name))) continue;
     removable.push(f);

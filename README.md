@@ -249,7 +249,7 @@ Set the default under Settings → Bible Verse → Display style, or add the sty
 - **Verse not found.** Check the book name, chapter and verse, or pick the book from autocomplete. A reference can't span chapters (`John 3:16-4:2`); split it in two.
 - **Link instead of text.** NIV, NKJV, NLT, AMP, CSB and NASB are link-only by license. ESV needs a key under Settings → Bible Verse → ESV API key.
 - **Offline.** Verses you have viewed are cached, and a saved verse is removed 90 days after it was saved or once more than 2000 are saved (oldest first), then fetched again the next time it is shown. A verse shown in the current session is never removed. For notes that must read anywhere, bake the text.
-- **Stale text.** Run **Clear verse cache**; the next view fetches again. **Prune verse cache now** (command or settings button) only removes old or surplus verses, using the rule above; it also runs by itself about once a day.
+- **Stale text.** Run **Clear verse cache**; the next view fetches again. **Prune verse cache now** (command or settings button) only removes old or surplus verses, using the rule above; it also runs by itself about once a day, removing at most 500 files each time (the button and command have no such limit).
 - **"No Strong's data".** Strong's works on KJV verses only, one translation at a time. Add `KJV` to the token if it isn't your default: `{Proverbs 3:5, KJV, strongs}`.
 - **Careful with bulk commands.** A default style of *Native callout* bakes every reference you add, and the vault-wide commands rewrite many notes. Try the note commands first.
 

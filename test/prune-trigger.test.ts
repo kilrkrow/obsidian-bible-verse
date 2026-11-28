@@ -68,7 +68,7 @@ vi.mock("../src/whats-new-modal", () => ({ releaseNotesSince: () => [], WhatsNew
 
 import BibleVersePlugin from "../src/main";
 import { BibleVerseSettingTab, configurePruneSetting } from "../src/settings";
-import { PRUNE_DEFER_MS, PRUNE_INTERVAL_MS } from "../src/cache-prune";
+import { PRUNE_DEFER_MS, PRUNE_INTERVAL_MS, PRUNE_MAX_REMOVALS_AUTO } from "../src/cache-prune";
 import type { CachedVerse } from "../src/types";
 
 const PLUGIN_DIR = ".obsidian/plugins/bible-verse";
@@ -277,6 +277,31 @@ describe("automatic sweep", () => {
     await plugin.cache.set(verse("Psalm 2"));
     await vi.advanceTimersByTimeAsync(10 * PRUNE_DEFER_MS);
     expect(adapter.list).toHaveBeenCalledTimes(1);
+    plugin.onunload();
+  });
+});
+
+describe("removal cap", () => {
+  const many = () => Array.from({ length: 1200 }, (_, i) => `old${i}.json`);
+
+  it("an automatic sweep removes at most 500 files", async () => {
+    const { plugin, files } = fakeVault(many());
+    await plugin.onload();
+    await plugin.cache.set(verse("Psalm 1"));
+    await vi.advanceTimersByTimeAsync(PRUNE_DEFER_MS);
+    expect(files.size).toBe(1200 - PRUNE_MAX_REMOVALS_AUTO);
+    // Quiet, and recorded: the rest waits for the next day's sweep.
+    expect(notices).toEqual([]);
+    expect(plugin.settings.lastPruneAt).toBe(START + PRUNE_DEFER_MS);
+    plugin.onunload();
+  });
+
+  it("the manual command is not capped", async () => {
+    const { plugin, files } = fakeVault(many());
+    await plugin.onload();
+    await commands(plugin)["prune-cache"].callback!();
+    expect(files.size).toBe(0);
+    expect(notices).toEqual(["Pruned 1200 saved verses."]);
     plugin.onunload();
   });
 });

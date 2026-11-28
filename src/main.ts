@@ -13,7 +13,7 @@ import {
 } from "./parser";
 import { BibleApi } from "./api";
 import { VerseCache } from "./cache";
-import { PRUNE_DEFER_MS, PRUNE_INTERVAL_MS } from "./cache-prune";
+import { PRUNE_DEFER_MS, PRUNE_INTERVAL_MS, PRUNE_MAX_REMOVALS_AUTO } from "./cache-prune";
 import { Baker, canPlaceBake, UNSAFE_BAKE_NOTICE } from "./baker";
 import { BibleVerseSettingTab } from "./settings";
 import {
@@ -686,7 +686,8 @@ export default class BibleVersePlugin extends Plugin {
    * sweep all come through here. Only the manual ones show a notice.
    */
   async pruneVerseCache(manual: boolean): Promise<number> {
-    const removed = await this.cache.prune();
+    // The automatic sweep is capped; the one the user asked for is not.
+    const removed = await this.cache.prune(manual ? Infinity : PRUNE_MAX_REMOVALS_AUTO);
     if (!this.unloaded) {
       this.settings.lastPruneAt = Date.now();
       try {

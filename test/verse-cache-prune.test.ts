@@ -8,7 +8,7 @@ vi.mock("obsidian", async (importOriginal) => {
 import { requestUrl } from "obsidian";
 import { VerseCache } from "../src/cache";
 import { BibleApi } from "../src/api";
-import { PRUNE_MAX_FILES } from "../src/cache-prune";
+import { PRUNE_MAX_FILES, PRUNE_MAX_REMOVALS_AUTO } from "../src/cache-prune";
 import type { CachedVerse } from "../src/types";
 
 const PLUGIN_DIR = ".obsidian/plugins/bible-verse";
@@ -129,6 +129,41 @@ describe("VerseCache.prune: the rule", () => {
     });
     expect(await cache.prune()).toBe(4);
     expect(Object.keys(files)).toEqual(["bsb_john_3_16-19_sn_vn_np.json"]);
+  });
+});
+
+describe("VerseCache.prune: removal cap", () => {
+  it("removes at most the cap, oldest first, and the rest go in a later sweep", async () => {
+    const files: Record<string, VFile> = {};
+    // All over 90 days old; a higher number is older.
+    for (let i = 0; i < 1200; i++) files[`v${i}.json`] = { data: "{}", mtime: NOW - 100 * DAY - i * 1000 };
+    const { cache, files: left } = vault(files);
+    expect(await cache.prune(PRUNE_MAX_REMOVALS_AUTO)).toBe(500);
+    expect(Object.keys(left)).toHaveLength(700);
+    // The oldest 500 (highest i) went; the newest kept.
+    expect(left["v1199.json"]).toBeUndefined();
+    expect(left["v700.json"]).toBeUndefined();
+    expect(left["v699.json"]).toBeDefined();
+    expect(await cache.prune(PRUNE_MAX_REMOVALS_AUTO)).toBe(500);
+    expect(await cache.prune(PRUNE_MAX_REMOVALS_AUTO)).toBe(200);
+    expect(Object.keys(left)).toHaveLength(0);
+  });
+
+  it("has no cap by default, and a cap of zero removes nothing", async () => {
+    const make = () => {
+      const files: Record<string, VFile> = {};
+      for (let i = 0; i < 700; i++) files[`v${i}.json`] = f(200);
+      return vault(files);
+    };
+    const a = make();
+    expect(await a.cache.prune()).toBe(700);
+    const b = make();
+    expect(await b.cache.prune(0)).toBe(0);
+    expect(b.adapter.remove).not.toHaveBeenCalled();
+  });
+
+  it("the automatic cap is 500", () => {
+    expect(PRUNE_MAX_REMOVALS_AUTO).toBe(500);
   });
 });
 
