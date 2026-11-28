@@ -342,9 +342,9 @@ describe("VerseCache.prune: deletion is scoped to the cache folder", () => {
   });
 
   it("refuses to run when the plugin folder is unknown or odd", async () => {
-    for (const dir of [undefined, "", "/", "..", "../x", "x"]) {
+    for (const dir of [null, "", "/", "..", "../x", "x"]) {
       const { adapter, cache } = vault({ "old.json": f(300) }, {}, dir as never);
-      expect(await cache.prune()).toBe(0);
+      expect(await cache.prune(), String(dir)).toBe(0);
       expect(adapter.list).not.toHaveBeenCalled();
       expect(adapter.stat).not.toHaveBeenCalled();
       expect(adapter.remove).not.toHaveBeenCalled();

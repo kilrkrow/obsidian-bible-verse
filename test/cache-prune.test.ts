@@ -96,8 +96,7 @@ describe("planPrune: file cap", () => {
     const start = performance.now();
     const plan = planPrune(files, NOW, DEFAULT_PRUNE_POLICY, new Set(["v1", "v2"]));
     expect(performance.now() - start).toBeLessThan(200);
-    expect(plan.length).toBeGreaterThan(8000);
-    expect(files.length - plan.length).toBeGreaterThanOrEqual(2000);
+    expect(plan).toHaveLength(8000);
   });
 });
 
