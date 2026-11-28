@@ -270,6 +270,11 @@ async function applyDisplay(
 const SHOW_DELAY_MS = 150;
 const HIDE_DELAY_MS = 250;
 
+/** True for a DOM Node, including one from another window's realm (pop-outs). */
+function isDomNode(value: EventTarget | null): value is Node {
+  return value !== null && typeof (value as Node).nodeType === "number";
+}
+
 /**
  * One popover at a time, shared by every verse. It lives on the hovered word's
  * own document so it works in pop-out windows.
@@ -281,6 +286,8 @@ class StrongsPopover {
   private layer: StrongsLayer | null = null;
   private showTimer: number | null = null;
   private hideTimer: number | null = null;
+  /** Document the dismiss listeners are bound to, or null when none are attached. */
+  private dismissDoc: Document | null = null;
 
   scheduleShow(anchor: HTMLElement, word: StrongsWord, layer: StrongsLayer): void {
     this.cancelHide();
@@ -335,12 +342,44 @@ class StrongsPopover {
   close(): void {
     this.cancelShow();
     this.cancelHide();
+    this.detachDismiss();
     this.el?.remove();
     this.el = null;
     this.anchor = null;
     this.word = null;
     this.layer = null;
   }
+
+  /**
+   * Close on a tap outside the popover and its word, or on Escape. Active only
+   * while the element exists, and bound to that element's own document so a
+   * pop-out window has its own listeners. Reuses close() for teardown.
+   */
+  private attachDismiss(doc: Document): void {
+    this.detachDismiss();
+    this.dismissDoc = doc;
+    doc.addEventListener("pointerdown", this.onDismissPointerDown, true);
+    doc.addEventListener("keydown", this.onDismissKeyDown);
+  }
+
+  private detachDismiss(): void {
+    if (!this.dismissDoc) return;
+    this.dismissDoc.removeEventListener("pointerdown", this.onDismissPointerDown, true);
+    this.dismissDoc.removeEventListener("keydown", this.onDismissKeyDown);
+    this.dismissDoc = null;
+  }
+
+  private onDismissPointerDown = (e: Event): void => {
+    const target = e.target;
+    // Duck-type the target: pop-out windows have their own Node constructor,
+    // so `instanceof Node` from this realm would miss a tap inside the popover.
+    if (isDomNode(target) && (this.el?.contains(target) || this.anchor?.contains(target))) return;
+    this.close();
+  };
+
+  private onDismissKeyDown = (e: Event): void => {
+    if ((e as KeyboardEvent).key === "Escape") this.close();
+  };
 
   private cancelShow(): void {
     if (this.showTimer !== null) {
@@ -361,11 +400,13 @@ class StrongsPopover {
     const doc = anchor.ownerDocument;
 
     if (!this.el || this.el.ownerDocument !== doc) {
+      this.detachDismiss();
       this.el?.remove();
       this.el = doc.body.createDiv({ cls: "bible-verse-strongs-popover" });
       this.el.addEventListener("mouseenter", () => this.cancelHide());
       this.el.addEventListener("mouseleave", () => this.scheduleHide());
       this.el.addEventListener("mousedown", (e) => e.preventDefault());
+      this.attachDismiss(doc);
     }
     const refreshing = this.word?.key === word.key && this.el.childElementCount > 0;
     this.anchor = anchor;
