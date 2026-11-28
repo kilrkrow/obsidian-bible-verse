@@ -13,6 +13,7 @@ import {
 } from "./parser";
 import { BibleApi } from "./api";
 import { VerseCache } from "./cache";
+import { PRUNE_DEFER_MS, PRUNE_INTERVAL_MS, PRUNE_MAX_REMOVALS_AUTO } from "./cache-prune";
 import { Baker, canPlaceBake, UNSAFE_BAKE_NOTICE } from "./baker";
 import { BibleVerseSettingTab } from "./settings";
 import {
@@ -89,6 +90,11 @@ export default class BibleVersePlugin extends Plugin {
   baker: Baker = null!;
   /** Whether data.json existed at load; false on a fresh install. */
   private hadSavedData = false;
+  /** The pending automatic prune, if one is waiting out its delay. */
+  private autoPruneTimer: number | null = null;
+  /** When an automatic prune last started this session (0 if none has). */
+  private lastPruneAttemptAt = 0;
+  private unloaded = false;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -97,6 +103,9 @@ export default class BibleVersePlugin extends Plugin {
     // Reads nothing yet: each saved verse is read from disk when a note
     // first shows it (see VerseCache.lookup).
     this.cache = new VerseCache(this);
+    // Only registers a callback: pruning is started by the first saved verse,
+    // later and deferred, never by loading the plugin.
+    this.cache.onWrite = () => this.scheduleAutoPrune();
 
     this.api = new BibleApi(this.cache);
     this.baker = new Baker(this.app);
@@ -214,6 +223,14 @@ export default class BibleVersePlugin extends Plugin {
       callback: async () => {
         await this.cache.clear();
         new Notice("Bible verse cache cleared.");
+      },
+    });
+
+    this.addCommand({
+      id: "prune-cache",
+      name: "Prune verse cache now",
+      callback: async () => {
+        await this.pruneVerseCache(true);
       },
     });
 
@@ -661,6 +678,48 @@ export default class BibleVersePlugin extends Plugin {
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  /**
+   * Trim the verse cache folder (rule in cache-prune.ts) and remember when. The
+   * "Prune verse cache now" command and settings button and the automatic
+   * sweep all come through here. Only the manual ones show a notice.
+   */
+  async pruneVerseCache(manual: boolean): Promise<number> {
+    // The automatic sweep is capped; the one the user asked for is not.
+    const removed = await this.cache.prune(manual ? Infinity : PRUNE_MAX_REMOVALS_AUTO);
+    if (!this.unloaded) {
+      this.settings.lastPruneAt = Date.now();
+      try {
+        await this.saveSettings();
+      } catch {
+        // Not recording the time only means the next write may sweep again.
+      }
+    }
+    if (manual) {
+      new Notice(
+        removed === 0 ? "Nothing to prune." : `Pruned ${removed} saved ${removed === 1 ? "verse" : "verses"}.`,
+      );
+    }
+    return removed;
+  }
+
+  /**
+   * Called after a verse is saved. If no sweep has started in the last 24 hours
+   * and none is waiting, start one after a delay, so it never runs while the
+   * user is waiting on a verse.
+   */
+  private scheduleAutoPrune(): void {
+    if (this.unloaded || this.autoPruneTimer !== null) return;
+    const now = Date.now();
+    // A time in the future means the clock moved back; it proves nothing.
+    const recent = (t: number) => t > 0 && t <= now && now - t < PRUNE_INTERVAL_MS;
+    if (recent(this.settings.lastPruneAt) || recent(this.lastPruneAttemptAt)) return;
+    this.autoPruneTimer = window.setTimeout(() => {
+      this.autoPruneTimer = null;
+      this.lastPruneAttemptAt = Date.now();
+      void this.pruneVerseCache(false);
+    }, PRUNE_DEFER_MS);
   }
 
   /** Open the "What's new" pop-up if this is the first start since an update. */
@@ -1252,6 +1311,12 @@ export default class BibleVersePlugin extends Plugin {
   }
 
   onunload(): void {
+    this.unloaded = true;
+    if (this.autoPruneTimer !== null) {
+      window.clearTimeout(this.autoPruneTimer);
+      this.autoPruneTimer = null;
+    }
+    this.cache?.dispose();
     closeStrongsPopover();
     activeDocument.body.style.removeProperty("--bible-verse-sidebar-top-padding");
   }

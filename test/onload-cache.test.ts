@@ -79,6 +79,7 @@ function fakeVault(files: Record<string, string>) {
     }),
     write: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
+    stat: vi.fn(async () => ({ type: "file", ctime: 1, mtime: 1, size: 1 })),
   };
   const layoutReady: Array<() => void> = [];
   const app = {
@@ -109,6 +110,21 @@ describe("onload", () => {
     expect(touchesCache(adapter.list.mock.calls)).toEqual([]);
     expect(adapter.read).not.toHaveBeenCalled();
     expect(adapter.list).not.toHaveBeenCalled();
+  });
+
+  it("makes no list, read, stat, remove or write call on the cache folder", async () => {
+    const files: Record<string, string> = {};
+    for (let i = 1; i <= 50; i++) {
+      files[`kjv_psalm_${i}_sn_vn_np.json`] = JSON.stringify(verse(`Psalm ${i}`, "KJV"));
+    }
+    const { adapter, plugin } = fakeVault(files);
+
+    await plugin.onload();
+
+    for (const call of ["list", "read", "stat", "remove", "write"] as const) {
+      expect(touchesCache(adapter[call].mock.calls), call).toEqual([]);
+      expect(adapter[call], call).not.toHaveBeenCalled();
+    }
   });
 });
 
