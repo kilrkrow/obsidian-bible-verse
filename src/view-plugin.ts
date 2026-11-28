@@ -32,6 +32,7 @@ import { resolveShowVerseNumbers } from "./format";
 import { makeLinkOnlyVerse, sameCachedVerses } from "./comparison";
 import { formatInsertLine, strongsActive } from "./strongs";
 import { releaseStrongsPopover, StrongsWriter } from "./strongs-dom";
+import { RevealController } from "./reveal-controller";
 import {
   bakeResult,
   BAKE_FAILED_NOTICE,
@@ -46,45 +47,6 @@ import {
  * step, short enough that a single click still feels immediate.
  */
 const SHIFT_SETTLE_MS = 250;
-
-/**
- * How long the control strip stays open after a click, regardless of hover.
- * Covers the rebuild that follows a commit and absorbs small mouse drift while
- * tapping, without leaving the strip open once you have moved on.
- */
-const REVEAL_STICKY_MS = 3000;
-
-/** Set on the label/controls wrapper while the controls should be visible. */
-const REVEALED_CLASS = "is-revealed";
-
-/**
- * Last known pointer position per document, so a rebuilt control strip can tell
- * whether the cursor is already sitting on it. Chromium does not re-evaluate
- * `:hover` for a newly inserted element until the pointer moves, and a burst of
- * shift clicks rebuilds the widget under a stationary cursor.
- *
- * One passive listener per document, registered on first use. Obsidian pop-out
- * windows each have their own, hence the map rather than a single pair.
- */
-const pointerPositions = new WeakMap<Document, { x: number; y: number }>();
-
-function trackPointer(doc: Document): void {
-  if (pointerPositions.has(doc)) return;
-  pointerPositions.set(doc, { x: -1, y: -1 });
-  doc.addEventListener(
-    "pointermove",
-    (e: PointerEvent) => pointerPositions.set(doc, { x: e.clientX, y: e.clientY }),
-    { passive: true }
-  );
-}
-
-/** Whether the last known pointer position falls inside an element's box. */
-function pointerIsInside(el: HTMLElement): boolean {
-  const at = pointerPositions.get(el.ownerDocument);
-  if (!at || at.x < 0) return false;
-  const r = el.getBoundingClientRect();
-  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
-}
 
 /**
  * Live Preview widget for a reference the plugin recognises but refuses.
@@ -157,8 +119,10 @@ class BibleVerseWidget extends WidgetType {
   private pendingPatch: Partial<InlineSpec> = {};
   private pendingTimer: number | null = null;
 
-  /** Non-null while a recent click is holding the control strip open. */
-  private revealTimer: number | null = null;
+  /** Hover reveal and the hold after a click; looks the strip up as it is now. */
+  private readonly reveal = new RevealController(
+    () => this.containerEl?.querySelector<HTMLElement>(".bible-verse-shift-zone") ?? null
+  );
 
   /** One in-flight bake per widget; destroyed jobs may never dispatch. */
   private readonly bakeJob = new InlineBakeJob((message) => new Notice(message));
@@ -293,68 +257,12 @@ class BibleVerseWidget extends WidgetType {
     if (this.spec.translations.length < 2) this.renderStrongsButton(controls, view);
     this.renderBakeButton(controls, view);
 
-    this.bindReveal(zone);
-  }
-
-  /**
-   * Wire the hover reveal.
-   *
-   * CSS `:hover` alone is not enough. When a shift commits, the widget is
-   * rebuilt, and Chromium will not re-apply `:hover` to a freshly inserted
-   * element until the pointer next moves — so the controls would disappear
-   * under a stationary cursor mid-burst, exactly when they are being used. The
-   * pointer position is tracked globally and re-checked against the new zone
-   * once it lands, which restores the reveal without needing a mouse move.
-   */
-  private bindReveal(zone: HTMLElement): void {
-    trackPointer(zone.ownerDocument);
-
-    zone.addEventListener("pointerenter", () => {
-      this.clearRevealTimer();
-      zone.addClass(REVEALED_CLASS);
-    });
-
-    zone.addEventListener("pointerleave", () => {
-      // A recent click holds the strip open through small mouse drift; let the
-      // sticky timer close it instead of closing immediately.
-      if (this.revealTimer === null) zone.removeClass(REVEALED_CLASS);
-    });
-
-    // The zone is not in the document yet. Once it is, reveal it if the pointer
-    // is already inside — the post-commit rebuild case.
-    //
-    // Scheduled on the window that owns the element, not the main window: in an
-    // Obsidian pop-out the strip lives in another document driven by that
-    // window's own frame loop, and a main-window callback would run out of step
-    // with the layout it is measuring. The pointer map below is keyed by
-    // document for the same reason.
-    const win = zone.ownerDocument.defaultView ?? window;
-    win.requestAnimationFrame(() => {
-      if (!zone.isConnected) return;
-      if (pointerIsInside(zone) || this.revealTimer !== null) {
-        zone.addClass(REVEALED_CLASS);
-      }
-    });
+    this.reveal.bind(zone);
   }
 
   /** Hold the strip open for a moment after a click, then let hover decide. */
   private holdRevealed(): void {
-    const zone = this.containerEl?.querySelector<HTMLElement>(".bible-verse-shift-zone");
-    if (zone) zone.addClass(REVEALED_CLASS);
-
-    this.clearRevealTimer();
-    this.revealTimer = window.setTimeout(() => {
-      this.revealTimer = null;
-      const current = this.containerEl?.querySelector<HTMLElement>(".bible-verse-shift-zone");
-      if (current && !pointerIsInside(current)) current.removeClass(REVEALED_CLASS);
-    }, REVEAL_STICKY_MS);
-  }
-
-  private clearRevealTimer(): void {
-    if (this.revealTimer !== null) {
-      window.clearTimeout(this.revealTimer);
-      this.revealTimer = null;
-    }
+    this.reveal.hold();
   }
 
   private renderShiftButton(controls: HTMLElement, view: EditorView, delta: ShiftDelta): void {
@@ -906,7 +814,7 @@ class BibleVerseWidget extends WidgetType {
       window.clearTimeout(this.pendingTimer);
       this.pendingTimer = null;
     }
-    this.clearRevealTimer();
+    this.reveal.destroy();
     this.pendingPatch = {};
     if (this.containerEl) releaseStrongsPopover(this.containerEl);
     this.containerEl = null;
