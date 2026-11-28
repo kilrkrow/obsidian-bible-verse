@@ -20,7 +20,7 @@ Type a reference such as `{John 3:16}` in any note and Bible Verse shows the ver
 - **Strong's numbers and the STEPBible lexicon on King James verses.** Hover a word for its entry, open its number to see every verse that uses it, show it as its transliteration or one of its meanings, or insert the entry below the verse.
 - **Autocomplete** inside `{…}` for book names, abbreviations, translations and display styles.
 - **Baking.** Write verse text into the note as ordinary Markdown, per reference or with commands for the note or the whole vault, and refresh or strip it later.
-- **Local cache**, so verses you have already looked up load without the network.
+- **Local cache**, so verses you have already looked up load without the network. It trims itself: saved verses are removed 90 days after they were saved, or the oldest first once more than 2000 are saved, and never a verse shown in the current session.
 - **Commands** to quick-insert a reference, open the reference at the cursor on your Bible website, search the Bible for selected text, and extend or shrink a passage one verse at a time.
 - **What's new pop-up** once after each update, which you can turn off.
 - **Searchable settings** on Obsidian 1.13 and later. Works on desktop and mobile.
@@ -240,6 +240,7 @@ Set the default under Settings → Bible Verse → Display style, or add the sty
 | Bake all existing verses across vault / Refresh all baked verses in vault | Bake or refresh every note |
 | Strip baked text from all notes | Remove baked text and keep the `{ref}` markers |
 | Clear verse cache | Empty the local verse cache |
+| Prune verse cache now | Remove saved verses that are over 90 days old, and the oldest ones beyond 2000 (also a button in settings) |
 | Show what's new | Open the release notes for the installed version |
 | Report a bug on GitHub | Open a bug report with your version info filled in |
 
@@ -247,8 +248,8 @@ Set the default under Settings → Bible Verse → Display style, or add the sty
 
 - **Verse not found.** Check the book name, chapter and verse, or pick the book from autocomplete. A reference can't span chapters (`John 3:16-4:2`); split it in two.
 - **Link instead of text.** NIV, NKJV, NLT, AMP, CSB and NASB are link-only by license. ESV needs a key under Settings → Bible Verse → ESV API key.
-- **Offline.** Verses you have viewed are cached. For notes that must read anywhere, bake the text.
-- **Stale text.** Run **Clear verse cache**; the next view fetches again.
+- **Offline.** Verses you have viewed are cached, and a saved verse is removed 90 days after it was saved or once more than 2000 are saved (oldest first), then fetched again the next time it is shown. A verse shown in the current session is never removed. For notes that must read anywhere, bake the text.
+- **Stale text.** Run **Clear verse cache**; the next view fetches again. **Prune verse cache now** (command or settings button) only removes old or surplus verses, using the rule above; it also runs by itself about once a day.
 - **"No Strong's data".** Strong's works on KJV verses only, one translation at a time. Add `KJV` to the token if it isn't your default: `{Proverbs 3:5, KJV, strongs}`.
 - **Careful with bulk commands.** A default style of *Native callout* bakes every reference you add, and the vault-wide commands rewrite many notes. Try the note commands first.
 

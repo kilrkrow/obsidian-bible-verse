@@ -4,6 +4,10 @@ All notable changes to Bible Verse are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **The saved-verse folder now trims itself** — Bible Verse keeps a copy of every verse you look up so it loads without the internet, and that folder used to grow forever and sync to every device. Now a saved verse is removed once it is more than 90 days old, and when more than 2000 are saved the oldest go first. A verse shown during the current session is never removed, and a removed verse is simply fetched again the next time it is shown. The trim runs by itself about once a day, a little after a new verse is saved, and never while Obsidian is starting. To do it right away, use the **Prune verse cache now** command or the button in settings; it tells you how many saved verses it removed.
+
 ## [1.13.0] — 2026-11-17
 
 ### Added
