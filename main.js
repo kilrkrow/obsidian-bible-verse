@@ -5915,6 +5915,98 @@ ${line}`;
 var import_state = require("@codemirror/state");
 var verseFetchedEffect = import_state.StateEffect.define();
 
+// src/reveal-controller.ts
+var REVEAL_STICKY_MS = 3e3;
+var REVEALED_CLASS = "is-revealed";
+var pointerPositions = /* @__PURE__ */ new WeakMap();
+function trackPointer(doc) {
+  if (pointerPositions.has(doc))
+    return;
+  pointerPositions.set(doc, { x: -1, y: -1 });
+  doc.addEventListener(
+    "pointermove",
+    (e) => pointerPositions.set(doc, { x: e.clientX, y: e.clientY }),
+    { passive: true }
+  );
+}
+function pointerIsInside(el) {
+  const at = pointerPositions.get(el.ownerDocument);
+  if (!at || at.x < 0)
+    return false;
+  const r = el.getBoundingClientRect();
+  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
+}
+var RevealController = class {
+  /**
+   * @param currentZone Finds the widget's strip as it is now. The widget
+   * rebuilds its strip whenever the verse re-renders, while the hold outlives
+   * any one strip, so the zone is looked up when needed rather than captured.
+   */
+  constructor(currentZone) {
+    this.currentZone = currentZone;
+    /** Non-null while a recent click is holding the control strip open. */
+    this.timer = null;
+  }
+  /** Whether a click is currently holding the strip open. */
+  get holding() {
+    return this.timer !== null;
+  }
+  /**
+   * Wire the hover reveal on a freshly built strip.
+   *
+   * CSS `:hover` alone is not enough. When a shift commits, the widget is
+   * rebuilt, and Chromium will not re-apply `:hover` to a freshly inserted
+   * element until the pointer next moves — so the controls would disappear
+   * under a stationary cursor mid-burst, exactly when they are being used. The
+   * pointer position is tracked globally and re-checked against the new zone
+   * once it lands, which restores the reveal without needing a mouse move.
+   */
+  bind(zone) {
+    var _a;
+    trackPointer(zone.ownerDocument);
+    zone.addEventListener("pointerenter", () => {
+      this.clear();
+      zone.addClass(REVEALED_CLASS);
+    });
+    zone.addEventListener("pointerleave", () => {
+      if (this.timer === null)
+        zone.removeClass(REVEALED_CLASS);
+    });
+    const win = (_a = zone.ownerDocument.defaultView) != null ? _a : window;
+    win.requestAnimationFrame(() => {
+      if (!zone.isConnected)
+        return;
+      if (pointerIsInside(zone) || this.timer !== null) {
+        zone.addClass(REVEALED_CLASS);
+      }
+    });
+  }
+  /** Hold the strip open for a moment after a click, then let hover decide. */
+  hold() {
+    const zone = this.currentZone();
+    if (zone)
+      zone.addClass(REVEALED_CLASS);
+    this.clear();
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      const current = this.currentZone();
+      if (current && !pointerIsInside(current))
+        current.removeClass(REVEALED_CLASS);
+    }, REVEAL_STICKY_MS);
+  }
+  /** Cancel the hold without touching the strip. */
+  clear() {
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+  /** The widget is going away: nothing may fire against detached DOM. */
+  destroy() {
+    this.clear();
+  }
+};
+
 // src/inline-bake.ts
 var COMPARISON_BAKE_NOTICE = "Bake one translation at a time; comparison passages cannot be baked from this button.";
 var BAKE_FAILED_NOTICE = "Could not fetch this passage. The live token is unchanged; try Bake again.";
@@ -6009,26 +6101,6 @@ var InlineBakeJob = class {
 
 // src/view-plugin.ts
 var SHIFT_SETTLE_MS = 250;
-var REVEAL_STICKY_MS = 3e3;
-var REVEALED_CLASS = "is-revealed";
-var pointerPositions = /* @__PURE__ */ new WeakMap();
-function trackPointer(doc) {
-  if (pointerPositions.has(doc))
-    return;
-  pointerPositions.set(doc, { x: -1, y: -1 });
-  doc.addEventListener(
-    "pointermove",
-    (e) => pointerPositions.set(doc, { x: e.clientX, y: e.clientY }),
-    { passive: true }
-  );
-}
-function pointerIsInside(el) {
-  const at = pointerPositions.get(el.ownerDocument);
-  if (!at || at.x < 0)
-    return false;
-  const r = el.getBoundingClientRect();
-  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
-}
 var BibleVerseRejectionWidget = class extends import_view.WidgetType {
   constructor(message) {
     super();
@@ -6064,8 +6136,13 @@ var BibleVerseWidget = class extends import_view.WidgetType {
      */
     this.pendingPatch = {};
     this.pendingTimer = null;
-    /** Non-null while a recent click is holding the control strip open. */
-    this.revealTimer = null;
+    /** Hover reveal and the hold after a click; looks the strip up as it is now. */
+    this.reveal = new RevealController(
+      () => {
+        var _a, _b;
+        return (_b = (_a = this.containerEl) == null ? void 0 : _a.querySelector(".bible-verse-shift-zone")) != null ? _b : null;
+      }
+    );
     /** One in-flight bake per widget; destroyed jobs may never dispatch. */
     this.bakeJob = new InlineBakeJob((message) => new import_obsidian9.Notice(message));
   }
@@ -6179,58 +6256,11 @@ var BibleVerseWidget = class extends import_view.WidgetType {
     if (this.spec.translations.length < 2)
       this.renderStrongsButton(controls, view);
     this.renderBakeButton(controls, view);
-    this.bindReveal(zone);
-  }
-  /**
-   * Wire the hover reveal.
-   *
-   * CSS `:hover` alone is not enough. When a shift commits, the widget is
-   * rebuilt, and Chromium will not re-apply `:hover` to a freshly inserted
-   * element until the pointer next moves — so the controls would disappear
-   * under a stationary cursor mid-burst, exactly when they are being used. The
-   * pointer position is tracked globally and re-checked against the new zone
-   * once it lands, which restores the reveal without needing a mouse move.
-   */
-  bindReveal(zone) {
-    var _a;
-    trackPointer(zone.ownerDocument);
-    zone.addEventListener("pointerenter", () => {
-      this.clearRevealTimer();
-      zone.addClass(REVEALED_CLASS);
-    });
-    zone.addEventListener("pointerleave", () => {
-      if (this.revealTimer === null)
-        zone.removeClass(REVEALED_CLASS);
-    });
-    const win = (_a = zone.ownerDocument.defaultView) != null ? _a : window;
-    win.requestAnimationFrame(() => {
-      if (!zone.isConnected)
-        return;
-      if (pointerIsInside(zone) || this.revealTimer !== null) {
-        zone.addClass(REVEALED_CLASS);
-      }
-    });
+    this.reveal.bind(zone);
   }
   /** Hold the strip open for a moment after a click, then let hover decide. */
   holdRevealed() {
-    var _a;
-    const zone = (_a = this.containerEl) == null ? void 0 : _a.querySelector(".bible-verse-shift-zone");
-    if (zone)
-      zone.addClass(REVEALED_CLASS);
-    this.clearRevealTimer();
-    this.revealTimer = window.setTimeout(() => {
-      var _a2;
-      this.revealTimer = null;
-      const current = (_a2 = this.containerEl) == null ? void 0 : _a2.querySelector(".bible-verse-shift-zone");
-      if (current && !pointerIsInside(current))
-        current.removeClass(REVEALED_CLASS);
-    }, REVEAL_STICKY_MS);
-  }
-  clearRevealTimer() {
-    if (this.revealTimer !== null) {
-      window.clearTimeout(this.revealTimer);
-      this.revealTimer = null;
-    }
+    this.reveal.hold();
   }
   renderShiftButton(controls, view, delta) {
     const { ref, numberOfVerses } = this.spec;
@@ -6717,7 +6747,7 @@ ${text}` } });
       window.clearTimeout(this.pendingTimer);
       this.pendingTimer = null;
     }
-    this.clearRevealTimer();
+    this.reveal.destroy();
     this.pendingPatch = {};
     if (this.containerEl)
       releaseStrongsPopover(this.containerEl);
