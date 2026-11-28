@@ -4,6 +4,10 @@ All notable changes to Bible Verse are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **On a tablet, close the Strong's pop-up** — tap anywhere outside it, or press Escape, to dismiss it. Choosing a meaning still leaves it open on a computer, until you move the mouse away.
+
 ## [1.13.0] — 2026-11-17
 
 ### Added
