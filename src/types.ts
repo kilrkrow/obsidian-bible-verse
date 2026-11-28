@@ -46,6 +46,8 @@ export interface BibleVerseSettings {
   showWhatsNew: boolean;
   /** Plugin version the user last saw release notes for; "" until first recorded. */
   lastSeenVersion: string;
+  /** When the verse cache was last pruned (ms since the epoch); 0 until the first sweep. */
+  lastPruneAt: number;
   /** Strong's popover: also offer single words from a lexicon meaning. */
   strongsWordPicks: boolean;
   /** Strong's popover: the site the number links to. */
@@ -68,6 +70,7 @@ export const DEFAULT_SETTINGS: BibleVerseSettings = {
   nativeCalloutType: "quote",
   showWhatsNew: true,
   lastSeenVersion: "",
+  lastPruneAt: 0,
   strongsWordPicks: false,
   strongsLinkTarget: "BibleHub",
 };
@@ -82,6 +85,9 @@ export const DEFAULT_SETTINGS: BibleVerseSettings = {
 export function settingsFromSaved(saved: unknown): BibleVerseSettings {
   const data = saved !== null && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
   const settings = Object.assign({}, DEFAULT_SETTINGS, data) as BibleVerseSettings;
+  if (!Number.isFinite(settings.lastPruneAt) || settings.lastPruneAt < 0) {
+    settings.lastPruneAt = DEFAULT_SETTINGS.lastPruneAt;
+  }
   if (!isStrongsLinkTarget(settings.strongsLinkTarget)) {
     settings.strongsLinkTarget = DEFAULT_SETTINGS.strongsLinkTarget;
   }

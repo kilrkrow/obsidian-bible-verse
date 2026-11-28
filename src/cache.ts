@@ -1,5 +1,9 @@
 import { Plugin, normalizePath } from "obsidian";
 import { CachedVerse } from "./types";
+import { DEFAULT_PRUNE_POLICY, cacheFileName, isPluginCacheDir, keyOfFileName, planPrune, PruneFile } from "./cache-prune";
+
+/** How many file times to ask the vault for at once while planning a sweep. */
+const STAT_BATCH = 25;
 
 /**
  * Manages a local JSON cache of fetched Bible verses.
@@ -11,6 +15,9 @@ import { CachedVerse } from "./types";
  * memory for the session. Reading the whole folder up front used to cost
  * seconds of Obsidian's startup, since the folder grows with every verse and
  * format ever looked up.
+ *
+ * prune() trims the folder (see cache-prune.ts for the rule). It never runs by
+ * itself: the plugin starts it, deferred, and never from onload().
  */
 export class VerseCache {
   public plugin: Plugin;
@@ -19,6 +26,12 @@ export class VerseCache {
   /** Disk reads in flight, so concurrent lookups share one read. */
   private reading: Map<string, Promise<CachedVerse | null>> = new Map();
   private cacheDir: string;
+  /** The sweep in progress, so overlapping requests share one. */
+  private pruning: Promise<number> | null = null;
+  /** Set when the plugin unloads; a sweep stops removing and none starts. */
+  private disposed = false;
+  /** Called after a verse has been written to disk. Must not throw (a throw is swallowed). */
+  onWrite: (() => void) | null = null;
 
   constructor(plugin: Plugin) {
     this.plugin = plugin;
@@ -102,6 +115,11 @@ export class VerseCache {
 
     const filePath = normalizePath(`${this.cacheDir}/${k}.json`);
     await adapter.write(filePath, JSON.stringify(entry, null, 2));
+    try {
+      this.onWrite?.();
+    } catch {
+      // A hook must never fail a save.
+    }
   }
 
   /** Check if a verse is in memory this session */
@@ -109,9 +127,111 @@ export class VerseCache {
     return this.cache.has(this.key(translation, reference, nl, vn, pb));
   }
 
+  /** Stop any sweep in progress at its next step and refuse new ones. */
+  dispose(): void {
+    this.disposed = true;
+  }
+
+  /**
+   * Remove saved verses that are old or beyond the file cap (the rule is in
+   * cache-prune.ts). Returns how many files were removed.
+   *
+   * Reads no file: it lists the folder and asks for each file's time. Only
+   * direct `.json` children of this plugin's own cache folder are ever stat-ed
+   * or removed. A verse held in memory (read or fetched this session) or being
+   * read is never removed; that is checked again right before each removal, as
+   * is the file's time, so a verse saved while the sweep runs survives it. One
+   * file that cannot be stat-ed or removed is skipped, not fatal. Overlapping
+   * calls share one sweep.
+   */
+  prune(): Promise<number> {
+    if (this.disposed) return Promise.resolve(0);
+    if (!this.pruning) {
+      this.pruning = this.sweep()
+        .catch(() => 0)
+        .finally(() => {
+          this.pruning = null;
+        });
+    }
+    return this.pruning;
+  }
+
+  /** Whether a verse is in memory or on its way in, so its file is in use. */
+  private inUse(name: string): boolean {
+    const k = keyOfFileName(name);
+    return this.cache.has(k) || this.reading.has(k);
+  }
+
+  private async sweep(): Promise<number> {
+    if (!isPluginCacheDirOf(this.plugin, this.cacheDir)) return 0;
+    const adapter = this.plugin.app.vault.adapter;
+
+    let listed: string[];
+    try {
+      if (!(await adapter.exists(this.cacheDir))) return 0;
+      listed = (await adapter.list(this.cacheDir)).files;
+    } catch {
+      return 0;
+    }
+
+    const names = new Map<string, string>(); // path -> file name
+    for (const raw of listed) {
+      const path = normalizePath(raw);
+      const name = cacheFileName(this.cacheDir, path);
+      if (name !== null) names.set(path, name);
+    }
+
+    const files: PruneFile[] = [];
+    const paths = [...names.keys()];
+    for (let i = 0; i < paths.length; i += STAT_BATCH) {
+      if (this.disposed) return 0;
+      const batch = paths.slice(i, i + STAT_BATCH);
+      const stats = await Promise.all(batch.map((p) => this.fileTime(p)));
+      batch.forEach((p, j) => {
+        const mtime = stats[j];
+        if (mtime !== null) files.push({ path: p, mtime });
+      });
+    }
+
+    const protectedKeys = new Set<string>();
+    for (const k of this.cache.keys()) protectedKeys.add(k);
+    for (const k of this.reading.keys()) protectedKeys.add(k);
+    const plan = planPrune(files, Date.now(), DEFAULT_PRUNE_POLICY, protectedKeys);
+    const planned = new Map(files.map((f) => [f.path, f.mtime]));
+
+    let removed = 0;
+    for (const path of plan) {
+      if (this.disposed) break;
+      // Checked again now: the plan is a little old.
+      if (this.inUse(names.get(path) ?? "")) continue;
+      if ((await this.fileTime(path)) !== planned.get(path)) continue;
+      if (this.disposed || this.inUse(names.get(path) ?? "")) continue;
+      try {
+        await adapter.remove(path);
+        removed++;
+      } catch {
+        // Vanished or locked: leave it for the next sweep.
+      }
+    }
+    return removed;
+  }
+
+  /** A plain file's last-written time, or null if it is missing, not a file, or unreadable. */
+  private async fileTime(path: string): Promise<number | null> {
+    try {
+      const st = await this.plugin.app.vault.adapter.stat(path);
+      if (!st || st.type !== "file" || typeof st.mtime !== "number") return null;
+      return st.mtime;
+    } catch {
+      return null;
+    }
+  }
+
   /** Clear the entire cache */
   async clear(): Promise<void> {
-    // Let reads in flight finish first, or they would refill the cache.
+    // Let a sweep and reads in flight finish first: a read would refill the
+    // cache, and a sweep could remove a file this is about to remove.
+    await this.pruning;
     await Promise.all(this.reading.values());
     const adapter = this.plugin.app.vault.adapter;
     const exists = await adapter.exists(this.cacheDir);
@@ -123,4 +243,8 @@ export class VerseCache {
     }
     this.cache.clear();
   }
+}
+
+function isPluginCacheDirOf(plugin: Plugin, cacheDir: string): boolean {
+  return typeof plugin.manifest?.dir === "string" && isPluginCacheDir(cacheDir);
 }

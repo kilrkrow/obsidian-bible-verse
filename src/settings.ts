@@ -5,6 +5,7 @@ import { BibleVerseSettings, BibleWebsite, DisplayStyle, StrongsLinkTarget } fro
 import { HELLOAO_TRANSLATIONS } from "./constants";
 import { addFeedbackSetting, configureDiscussionsSetting, configureFeedbackSetting } from "./feedback";
 import { addVersionLabel, VERSION_ITEMS_CLASS } from "./version-label";
+import { PRUNE_MAX_AGE_DAYS, PRUNE_MAX_FILES } from "./cache-prune";
 
 function df(text: string, ...examples: string[]): DocumentFragment {
   const frag = createFragment();
@@ -54,6 +55,28 @@ const STRONGS_LINK_OPTIONS: Record<StrongsLinkTarget, string> = {
   STEPBible: "STEPBible",
   BlueLetter: "Blue Letter Bible",
 };
+
+const PRUNE_NAME = "Prune verse cache";
+const PRUNE_DESC =
+  `Saved verses are removed when they were saved more than ${PRUNE_MAX_AGE_DAYS} days ago, and the oldest go first when more than ${PRUNE_MAX_FILES} are saved. ` +
+  "A verse shown in this session is never removed, and a removed verse is simply fetched again the next time it is shown. " +
+  "This also runs by itself about once a day, a little after a new verse is saved.";
+const PRUNE_BUTTON = "Prune verse cache now";
+
+/**
+ * The prune row, shared by both settings paths. `run` does the pruning and
+ * shows its own notice with how many verses it removed.
+ */
+export function configurePruneSetting(setting: Setting, run: () => Promise<unknown>): void {
+  setting
+    .setName(PRUNE_NAME)
+    .setDesc(PRUNE_DESC)
+    .addButton((btn) =>
+      btn.setButtonText(PRUNE_BUTTON).onClick(async () => {
+        await run();
+      }),
+    );
+}
 
 const SIDEBAR_PADDING_LIMITS = { min: 0, max: 2, step: 0.1 };
 
@@ -231,6 +254,12 @@ export class BibleVerseSettingTab extends PluginSettingTab {
         desc: WHATS_NEW_DESC,
         aliases: ["release notes", "changelog", "update"],
         control: { type: "toggle", key: "showWhatsNew" },
+      },
+      {
+        name: PRUNE_NAME,
+        desc: PRUNE_DESC,
+        aliases: ["cache", "saved verses", "clear", "trim", "storage"],
+        render: (setting) => configurePruneSetting(setting, () => this.plugin.pruneVerseCache(true)),
       },
       {
         type: "group",
@@ -588,6 +617,8 @@ export class BibleVerseSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+
+    configurePruneSetting(new Setting(containerEl), () => this.plugin.pruneVerseCache(true));
 
     new Setting(containerEl).setName("Syntax reference").setHeading();
     buildSyntaxReference(containerEl);
