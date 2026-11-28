@@ -6006,6 +6006,114 @@ var RevealController = class {
   }
 };
 
+// src/commit-controller.ts
+var SHIFT_SETTLE_MS = 250;
+var CommitController = class {
+  constructor(host) {
+    this.host = host;
+    this.patch = {};
+    this.timer = null;
+  }
+  /**
+   * The edits waiting to be written. The live object: the widget adds fields to
+   * it as the user clicks, and it is replaced (not cleared) when taken.
+   */
+  get pending() {
+    return this.patch;
+  }
+  /** Restart the settle timer; whatever has accumulated lands when it fires. */
+  schedule(view) {
+    if (this.host.busy())
+      return;
+    if (this.timer !== null)
+      window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      const patch = this.patch;
+      this.patch = {};
+      if (Object.keys(patch).length > 0)
+        this.commit(view, patch);
+    }, SHIFT_SETTLE_MS);
+  }
+  /**
+   * Take the pending edits without writing them, cancelling the timer. The bake
+   * folds them into its own single transaction instead.
+   */
+  take() {
+    this.cancelTimer();
+    const patch = this.patch;
+    this.patch = {};
+    return patch;
+  }
+  /**
+   * After a bake that did not land, write the edits it had absorbed, merged with
+   * anything clicked meanwhile, as one change.
+   */
+  restore(view, patch) {
+    const merged = { ...patch, ...this.patch };
+    this.patch = {};
+    this.cancelTimer();
+    if (Object.keys(merged).length > 0)
+      this.commit(view, merged);
+  }
+  /**
+   * Resolve where the token is now.
+   *
+   * The position is resolved here rather than captured at build time: the
+   * widget's `eq()` does not compare position, so CodeMirror reuses an instance
+   * when only its offset moved, and any stored offset would be stale.
+   * `posAtDOM` is always current. Null when the widget has no live DOM.
+   */
+  locate(view) {
+    const container = this.host.container();
+    if (!container || !container.isConnected)
+      return null;
+    const from = view.posAtDOM(container);
+    const line = view.state.doc.lineAt(from);
+    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
+      view.state.doc.sliceString(from, line.to)
+    );
+    return { from, lineTo: line.to, matched: match ? match[0] : null };
+  }
+  /**
+   * Write the accumulated edits to the document as one change.
+   *
+   * The token is re-matched at the resolved offset before writing — if anything
+   * has shifted underneath us, bail rather than corrupt the note. Cheap
+   * insurance against a stale DOM reference, and the difference between a no-op
+   * and mangling unrelated text.
+   */
+  commit(view, patch) {
+    var _a, _b;
+    const at = this.locate(view);
+    if (!at || at.matched === null || at.matched !== this.host.token())
+      return;
+    const insert = rewriteToken(at.matched, patch);
+    if (insert === null)
+      return;
+    view.dispatch({
+      changes: { from: at.from, to: at.from + at.matched.length, insert }
+    });
+    (_b = (_a = this.host).committed) == null ? void 0 : _b.call(_a, patch);
+  }
+  /**
+   * Drop a pending timer when the widget goes away, so it cannot fire against
+   * detached DOM. Any taps not yet written are lost, which needs an external
+   * document change within the settle window to happen at all — and a dispatch
+   * from here would re-enter CodeMirror's update cycle, which is worse.
+   */
+  destroy() {
+    this.cancelTimer();
+    this.patch = {};
+  }
+  cancelTimer() {
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+};
+
 // src/inline-bake.ts
 var COMPARISON_BAKE_NOTICE = "Bake one translation at a time; comparison passages cannot be baked from this button.";
 var BAKE_FAILED_NOTICE = "Could not fetch this passage. The live token is unchanged; try Bake again.";
@@ -6099,7 +6207,6 @@ var InlineBakeJob = class {
 };
 
 // src/view-plugin.ts
-var SHIFT_SETTLE_MS = 250;
 var BibleVerseRejectionWidget = class extends import_view.WidgetType {
   constructor(message) {
     super();
@@ -6127,14 +6234,19 @@ var BibleVerseWidget = class extends import_view.WidgetType {
      */
     this.containerEl = null;
     /**
-     * Pending state for a burst of shift clicks. Clicks accumulate here and are
-     * written to the document once, after SHIFT_SETTLE_MS of quiet — so following
-     * a teacher through ten verses is one document change and one undo step
-     * rather than ten of each, and the widget survives the burst instead of being
-     * torn down and refetched on every tap.
+     * Pending edits from a burst of strip clicks, written to the document once
+     * after a quiet period (#49): one document change and one undo step rather
+     * than one per tap, and the widget survives the burst.
      */
-    this.pendingPatch = {};
-    this.pendingTimer = null;
+    this.commit = new CommitController({
+      container: () => this.containerEl,
+      token: () => this.spec.token,
+      busy: () => this.bakeJob.busy,
+      committed: (patch) => {
+        if (patch.ref)
+          void this.prefetchNeighbours(patch.ref);
+      }
+    });
     /** Hover reveal and the hold after a click; looks the strip up as it is now. */
     this.reveal = new RevealController(
       () => {
@@ -6390,19 +6502,14 @@ var BibleVerseWidget = class extends import_view.WidgetType {
     const container = this.containerEl;
     if (!(container == null ? void 0 : container.isConnected))
       return;
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    const patch = this.pendingPatch;
-    this.pendingPatch = {};
+    const patch = this.commit.take();
     const patched = Object.keys(patch).length > 0;
     const finalToken = patched ? rewriteToken(this.spec.token, patch) : this.spec.token;
     const finalMatch = finalToken == null ? void 0 : finalToken.match(new RegExp(`^(?:${INLINE_TOKEN_SOURCE})$`));
     const spec = finalMatch ? parseInlineSpec(inlineTokenContent(finalMatch).trim()) : null;
     if (!finalToken || !spec) {
       new import_obsidian9.Notice(BAKE_STALE_NOTICE);
-      this.restorePendingPatch(view, patch);
+      this.commit.restore(view, patch);
       return;
     }
     btn.disabled = true;
@@ -6434,33 +6541,19 @@ var BibleVerseWidget = class extends import_view.WidgetType {
         view.dispatch(result.change);
         written = true;
       } else if (result.outcome !== "cancelled") {
-        this.restorePendingPatch(view, patch);
+        this.commit.restore(view, patch);
       }
     } catch (e) {
       console.error("Bible Verse Live Preview: bake failed", e);
       new import_obsidian9.Notice(BAKE_FAILED_NOTICE);
       if (!written)
-        this.restorePendingPatch(view, patch);
+        this.commit.restore(view, patch);
     } finally {
       if (btn.isConnected) {
         btn.disabled = false;
         btn.setAttr("aria-busy", "false");
       }
     }
-  }
-  /**
-   * After a bake that did not land, write the shift/toggle clicks it had
-   * absorbed, merged with anything clicked meanwhile, as one change.
-   */
-  restorePendingPatch(view, patch) {
-    const merged = { ...patch, ...this.pendingPatch };
-    this.pendingPatch = {};
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    if (Object.keys(merged).length > 0)
-      this.commitPatch(view, merged);
   }
   paintStrongsButton(btn) {
     const on = this.currentStrongs();
@@ -6472,27 +6565,27 @@ var BibleVerseWidget = class extends import_view.WidgetType {
   }
   async applyStrongsToggle(view, btn) {
     if (this.currentStrongs()) {
-      this.pendingPatch.strongs = false;
-      this.pendingPatch.transliterate = [];
-      this.pendingPatch.meanings = {};
+      this.commit.pending.strongs = false;
+      this.commit.pending.transliterate = [];
+      this.commit.pending.meanings = {};
     } else {
       const reason = await this.spec.plugin.strongsUnavailable({ ...this.spec.inline, ref: this.currentRef() });
       if (reason) {
         new import_obsidian9.Notice(reason);
         return;
       }
-      this.pendingPatch.strongs = true;
+      this.commit.pending.strongs = true;
     }
     this.paintStrongsButton(btn);
-    this.scheduleCommit(view);
+    this.commit.schedule(view);
   }
   /** Whether the layer is on once pending edits land. */
   currentStrongs() {
     var _a, _b, _c;
     return strongsActive({
-      strongs: (_a = this.pendingPatch.strongs) != null ? _a : this.spec.inline.strongs,
-      transliterate: (_b = this.pendingPatch.transliterate) != null ? _b : this.spec.inline.transliterate,
-      meanings: (_c = this.pendingPatch.meanings) != null ? _c : this.spec.inline.meanings
+      strongs: (_a = this.commit.pending.strongs) != null ? _a : this.spec.inline.strongs,
+      transliterate: (_b = this.commit.pending.transliterate) != null ? _b : this.spec.inline.transliterate,
+      meanings: (_c = this.commit.pending.meanings) != null ? _c : this.spec.inline.meanings
     });
   }
   /**
@@ -6533,28 +6626,24 @@ var BibleVerseWidget = class extends import_view.WidgetType {
   strongsWriter(view) {
     return {
       setWords: (state) => {
-        this.pendingPatch.strongs = true;
-        this.pendingPatch.transliterate = state.transliterate;
-        this.pendingPatch.meanings = state.meanings;
-        this.scheduleCommit(view);
+        this.commit.pending.strongs = true;
+        this.commit.pending.transliterate = state.transliterate;
+        this.commit.pending.meanings = state.meanings;
+        this.commit.schedule(view);
       },
       insertLineBelow: (word, sense, meaningLabel) => this.insertLineBelow(view, formatInsertLine(word, sense, meaningLabel))
     };
   }
   /** Add one line after the line holding this token. */
   insertLineBelow(view, text) {
-    if (!this.containerEl || !this.containerEl.isConnected)
+    const at = this.commit.locate(view);
+    if (!at)
       return;
-    const from = view.posAtDOM(this.containerEl);
-    const line = view.state.doc.lineAt(from);
-    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
-      view.state.doc.sliceString(from, line.to)
-    );
-    if (!match || match[0] !== this.spec.token) {
+    if (at.matched !== this.spec.token) {
       new import_obsidian9.Notice("Could not find this verse in the note to update it.");
       return;
     }
-    view.dispatch({ changes: { from: line.to, insert: `
+    view.dispatch({ changes: { from: at.lineTo, insert: `
 ${text}` } });
   }
   /** Set a toggle's on/off look, pinned state, and description. */
@@ -6591,10 +6680,10 @@ ${text}` } });
     const shifted = shiftReference(this.currentRef(), target, delta, this.spec.numberOfVerses);
     if (!shifted)
       return;
-    this.pendingPatch.ref = shifted;
+    this.commit.pending.ref = shifted;
     this.showPendingReference(shifted);
     this.updateButtonStates();
-    this.scheduleCommit(view);
+    this.commit.schedule(view);
   }
   /**
    * Cycle a formatting flag and queue the change (#51).
@@ -6606,32 +6695,18 @@ ${text}` } });
    */
   applyToggle(view, flag) {
     const next = cycleModifier(this.currentFlag(flag), this.inheritedFlag(flag));
-    this.pendingPatch[flag] = next;
+    this.commit.pending[flag] = next;
     this.updateToggleStates();
-    this.scheduleCommit(view);
-  }
-  /** Restart the settle timer; whatever has accumulated lands when it fires. */
-  scheduleCommit(view) {
-    if (this.bakeJob.busy)
-      return;
-    if (this.pendingTimer !== null)
-      window.clearTimeout(this.pendingTimer);
-    this.pendingTimer = window.setTimeout(() => {
-      this.pendingTimer = null;
-      const patch = this.pendingPatch;
-      this.pendingPatch = {};
-      if (Object.keys(patch).length > 0)
-        this.commitPatch(view, patch);
-    }, SHIFT_SETTLE_MS);
+    this.commit.schedule(view);
   }
   /** The reference as it will be once pending edits land. */
   currentRef() {
     var _a;
-    return (_a = this.pendingPatch.ref) != null ? _a : this.spec.ref;
+    return (_a = this.commit.pending.ref) != null ? _a : this.spec.ref;
   }
   /** A flag's value as it will be once pending edits land. */
   currentFlag(flag) {
-    const pending = this.pendingPatch[flag];
+    const pending = this.commit.pending[flag];
     return pending !== void 0 ? pending : this.spec[flag];
   }
   /**
@@ -6681,26 +6756,6 @@ ${text}` } });
       btn.disabled = !canEnd && !canStart;
     });
   }
-  /** Write the accumulated edits to the document as one change. */
-  commitPatch(view, patch) {
-    if (!this.containerEl || !this.containerEl.isConnected)
-      return;
-    const from = view.posAtDOM(this.containerEl);
-    const line = view.state.doc.lineAt(from);
-    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
-      view.state.doc.sliceString(from, line.to)
-    );
-    if (!match || match[0] !== this.spec.token)
-      return;
-    const insert = rewriteToken(match[0], patch);
-    if (insert === null)
-      return;
-    view.dispatch({
-      changes: { from, to: from + match[0].length, insert }
-    });
-    if (patch.ref)
-      void this.prefetchNeighbours(patch.ref);
-  }
   /**
    * Warm the verse cache for the steps either side of where we just landed.
    *
@@ -6734,20 +6789,11 @@ ${text}` } });
       }
     }
   }
-  /**
-   * Drop a pending timer when the widget goes away, so it cannot fire against
-   * detached DOM. Any taps not yet written are lost, which needs an external
-   * document change within the settle window to happen at all — and a dispatch
-   * from here would re-enter CodeMirror's update cycle, which is worse.
-   */
+  /** Cancel every timer when the widget goes away, so none fires against detached DOM. */
   destroy() {
     this.bakeJob.destroy();
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
+    this.commit.destroy();
     this.reveal.destroy();
-    this.pendingPatch = {};
     if (this.containerEl)
       releaseStrongsPopover(this.containerEl);
     this.containerEl = null;
