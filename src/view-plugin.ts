@@ -32,6 +32,8 @@ import { resolveShowVerseNumbers } from "./format";
 import { makeLinkOnlyVerse, sameCachedVerses } from "./comparison";
 import { formatInsertLine, strongsActive } from "./strongs";
 import { releaseStrongsPopover, StrongsWriter } from "./strongs-dom";
+import { RevealController } from "./reveal-controller";
+import { CommitController } from "./commit-controller";
 import {
   bakeResult,
   BAKE_FAILED_NOTICE,
@@ -39,52 +41,6 @@ import {
   COMPARISON_BAKE_NOTICE,
   InlineBakeJob,
 } from "./inline-bake";
-
-/**
- * Quiet period before a burst of verse-shift clicks is written to the document
- * (#49). Long enough to coalesce repeated tapping into one change and one undo
- * step, short enough that a single click still feels immediate.
- */
-const SHIFT_SETTLE_MS = 250;
-
-/**
- * How long the control strip stays open after a click, regardless of hover.
- * Covers the rebuild that follows a commit and absorbs small mouse drift while
- * tapping, without leaving the strip open once you have moved on.
- */
-const REVEAL_STICKY_MS = 3000;
-
-/** Set on the label/controls wrapper while the controls should be visible. */
-const REVEALED_CLASS = "is-revealed";
-
-/**
- * Last known pointer position per document, so a rebuilt control strip can tell
- * whether the cursor is already sitting on it. Chromium does not re-evaluate
- * `:hover` for a newly inserted element until the pointer moves, and a burst of
- * shift clicks rebuilds the widget under a stationary cursor.
- *
- * One passive listener per document, registered on first use. Obsidian pop-out
- * windows each have their own, hence the map rather than a single pair.
- */
-const pointerPositions = new WeakMap<Document, { x: number; y: number }>();
-
-function trackPointer(doc: Document): void {
-  if (pointerPositions.has(doc)) return;
-  pointerPositions.set(doc, { x: -1, y: -1 });
-  doc.addEventListener(
-    "pointermove",
-    (e: PointerEvent) => pointerPositions.set(doc, { x: e.clientX, y: e.clientY }),
-    { passive: true }
-  );
-}
-
-/** Whether the last known pointer position falls inside an element's box. */
-function pointerIsInside(el: HTMLElement): boolean {
-  const at = pointerPositions.get(el.ownerDocument);
-  if (!at || at.x < 0) return false;
-  const r = el.getBoundingClientRect();
-  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
-}
 
 /**
  * Live Preview widget for a reference the plugin recognises but refuses.
@@ -148,17 +104,23 @@ class BibleVerseWidget extends WidgetType {
   private containerEl: HTMLElement | null = null;
 
   /**
-   * Pending state for a burst of shift clicks. Clicks accumulate here and are
-   * written to the document once, after SHIFT_SETTLE_MS of quiet — so following
-   * a teacher through ten verses is one document change and one undo step
-   * rather than ten of each, and the widget survives the burst instead of being
-   * torn down and refetched on every tap.
+   * Pending edits from a burst of strip clicks, written to the document once
+   * after a quiet period (#49): one document change and one undo step rather
+   * than one per tap, and the widget survives the burst.
    */
-  private pendingPatch: Partial<InlineSpec> = {};
-  private pendingTimer: number | null = null;
+  private readonly commit = new CommitController({
+    container: () => this.containerEl,
+    token: () => this.spec.token,
+    busy: () => this.bakeJob.busy,
+    committed: (patch) => {
+      if (patch.ref) void this.prefetchNeighbours(patch.ref);
+    },
+  });
 
-  /** Non-null while a recent click is holding the control strip open. */
-  private revealTimer: number | null = null;
+  /** Hover reveal and the hold after a click; looks the strip up as it is now. */
+  private readonly reveal = new RevealController(
+    () => this.containerEl?.querySelector<HTMLElement>(".bible-verse-shift-zone") ?? null
+  );
 
   /** One in-flight bake per widget; destroyed jobs may never dispatch. */
   private readonly bakeJob = new InlineBakeJob((message) => new Notice(message));
@@ -293,68 +255,12 @@ class BibleVerseWidget extends WidgetType {
     if (this.spec.translations.length < 2) this.renderStrongsButton(controls, view);
     this.renderBakeButton(controls, view);
 
-    this.bindReveal(zone);
-  }
-
-  /**
-   * Wire the hover reveal.
-   *
-   * CSS `:hover` alone is not enough. When a shift commits, the widget is
-   * rebuilt, and Chromium will not re-apply `:hover` to a freshly inserted
-   * element until the pointer next moves — so the controls would disappear
-   * under a stationary cursor mid-burst, exactly when they are being used. The
-   * pointer position is tracked globally and re-checked against the new zone
-   * once it lands, which restores the reveal without needing a mouse move.
-   */
-  private bindReveal(zone: HTMLElement): void {
-    trackPointer(zone.ownerDocument);
-
-    zone.addEventListener("pointerenter", () => {
-      this.clearRevealTimer();
-      zone.addClass(REVEALED_CLASS);
-    });
-
-    zone.addEventListener("pointerleave", () => {
-      // A recent click holds the strip open through small mouse drift; let the
-      // sticky timer close it instead of closing immediately.
-      if (this.revealTimer === null) zone.removeClass(REVEALED_CLASS);
-    });
-
-    // The zone is not in the document yet. Once it is, reveal it if the pointer
-    // is already inside — the post-commit rebuild case.
-    //
-    // Scheduled on the window that owns the element, not the main window: in an
-    // Obsidian pop-out the strip lives in another document driven by that
-    // window's own frame loop, and a main-window callback would run out of step
-    // with the layout it is measuring. The pointer map below is keyed by
-    // document for the same reason.
-    const win = zone.ownerDocument.defaultView ?? window;
-    win.requestAnimationFrame(() => {
-      if (!zone.isConnected) return;
-      if (pointerIsInside(zone) || this.revealTimer !== null) {
-        zone.addClass(REVEALED_CLASS);
-      }
-    });
+    this.reveal.bind(zone);
   }
 
   /** Hold the strip open for a moment after a click, then let hover decide. */
   private holdRevealed(): void {
-    const zone = this.containerEl?.querySelector<HTMLElement>(".bible-verse-shift-zone");
-    if (zone) zone.addClass(REVEALED_CLASS);
-
-    this.clearRevealTimer();
-    this.revealTimer = window.setTimeout(() => {
-      this.revealTimer = null;
-      const current = this.containerEl?.querySelector<HTMLElement>(".bible-verse-shift-zone");
-      if (current && !pointerIsInside(current)) current.removeClass(REVEALED_CLASS);
-    }, REVEAL_STICKY_MS);
-  }
-
-  private clearRevealTimer(): void {
-    if (this.revealTimer !== null) {
-      window.clearTimeout(this.revealTimer);
-      this.revealTimer = null;
-    }
+    this.reveal.hold();
   }
 
   private renderShiftButton(controls: HTMLElement, view: EditorView, delta: ShiftDelta): void {
@@ -514,12 +420,7 @@ class BibleVerseWidget extends WidgetType {
     const container = this.containerEl;
     if (!container?.isConnected) return;
 
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    const patch = this.pendingPatch;
-    this.pendingPatch = {};
+    const patch = this.commit.take();
     const patched = Object.keys(patch).length > 0;
 
     const finalToken = patched ? rewriteToken(this.spec.token, patch) : this.spec.token;
@@ -527,7 +428,7 @@ class BibleVerseWidget extends WidgetType {
     const spec = finalMatch ? parseInlineSpec(inlineTokenContent(finalMatch).trim()) : null;
     if (!finalToken || !spec) {
       new Notice(BAKE_STALE_NOTICE);
-      this.restorePendingPatch(view, patch);
+      this.commit.restore(view, patch);
       return;
     }
 
@@ -563,32 +464,18 @@ class BibleVerseWidget extends WidgetType {
         written = true;
       } else if (result.outcome !== "cancelled") {
         // Failed or refused: keep the user's shift/toggle clicks.
-        this.restorePendingPatch(view, patch);
+        this.commit.restore(view, patch);
       }
     } catch (e) {
       console.error("Bible Verse Live Preview: bake failed", e);
       new Notice(BAKE_FAILED_NOTICE);
-      if (!written) this.restorePendingPatch(view, patch);
+      if (!written) this.commit.restore(view, patch);
     } finally {
       if (btn.isConnected) {
         btn.disabled = false;
         btn.setAttr("aria-busy", "false");
       }
     }
-  }
-
-  /**
-   * After a bake that did not land, write the shift/toggle clicks it had
-   * absorbed, merged with anything clicked meanwhile, as one change.
-   */
-  private restorePendingPatch(view: EditorView, patch: Partial<InlineSpec>): void {
-    const merged = { ...patch, ...this.pendingPatch };
-    this.pendingPatch = {};
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    if (Object.keys(merged).length > 0) this.commitPatch(view, merged);
   }
 
   private paintStrongsButton(btn: HTMLButtonElement): void {
@@ -602,27 +489,27 @@ class BibleVerseWidget extends WidgetType {
 
   private async applyStrongsToggle(view: EditorView, btn: HTMLButtonElement): Promise<void> {
     if (this.currentStrongs()) {
-      this.pendingPatch.strongs = false;
-      this.pendingPatch.transliterate = [];
-      this.pendingPatch.meanings = {};
+      this.commit.pending.strongs = false;
+      this.commit.pending.transliterate = [];
+      this.commit.pending.meanings = {};
     } else {
       const reason = await this.spec.plugin.strongsUnavailable({ ...this.spec.inline, ref: this.currentRef() });
       if (reason) {
         new Notice(reason);
         return;
       }
-      this.pendingPatch.strongs = true;
+      this.commit.pending.strongs = true;
     }
     this.paintStrongsButton(btn);
-    this.scheduleCommit(view);
+    this.commit.schedule(view);
   }
 
   /** Whether the layer is on once pending edits land. */
   private currentStrongs(): boolean {
     return strongsActive({
-      strongs: this.pendingPatch.strongs ?? this.spec.inline.strongs,
-      transliterate: this.pendingPatch.transliterate ?? this.spec.inline.transliterate,
-      meanings: this.pendingPatch.meanings ?? this.spec.inline.meanings,
+      strongs: this.commit.pending.strongs ?? this.spec.inline.strongs,
+      transliterate: this.commit.pending.transliterate ?? this.spec.inline.transliterate,
+      meanings: this.commit.pending.meanings ?? this.spec.inline.meanings,
     });
   }
 
@@ -662,10 +549,10 @@ class BibleVerseWidget extends WidgetType {
   private strongsWriter(view: EditorView): StrongsWriter {
     return {
       setWords: (state) => {
-        this.pendingPatch.strongs = true;
-        this.pendingPatch.transliterate = state.transliterate;
-        this.pendingPatch.meanings = state.meanings;
-        this.scheduleCommit(view);
+        this.commit.pending.strongs = true;
+        this.commit.pending.transliterate = state.transliterate;
+        this.commit.pending.meanings = state.meanings;
+        this.commit.schedule(view);
       },
       insertLineBelow: (word, sense, meaningLabel) =>
         this.insertLineBelow(view, formatInsertLine(word, sense, meaningLabel)),
@@ -674,19 +561,14 @@ class BibleVerseWidget extends WidgetType {
 
   /** Add one line after the line holding this token. */
   private insertLineBelow(view: EditorView, text: string): void {
-    if (!this.containerEl || !this.containerEl.isConnected) return;
-
-    const from = view.posAtDOM(this.containerEl);
-    const line = view.state.doc.lineAt(from);
-    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
-      view.state.doc.sliceString(from, line.to)
-    );
-    if (!match || match[0] !== this.spec.token) {
+    const at = this.commit.locate(view);
+    if (!at) return;
+    if (at.matched !== this.spec.token) {
       new Notice("Could not find this verse in the note to update it.");
       return;
     }
 
-    view.dispatch({ changes: { from: line.to, insert: `\n${text}` } });
+    view.dispatch({ changes: { from: at.lineTo, insert: `\n${text}` } });
   }
 
   /** Set a toggle's on/off look, pinned state, and description. */
@@ -729,10 +611,10 @@ class BibleVerseWidget extends WidgetType {
     const shifted = shiftReference(this.currentRef(), target, delta, this.spec.numberOfVerses);
     if (!shifted) return;
 
-    this.pendingPatch.ref = shifted;
+    this.commit.pending.ref = shifted;
     this.showPendingReference(shifted);
     this.updateButtonStates();
-    this.scheduleCommit(view);
+    this.commit.schedule(view);
   }
 
   /**
@@ -746,34 +628,19 @@ class BibleVerseWidget extends WidgetType {
   private applyToggle(view: EditorView, flag: ModifierFlag): void {
     const next = cycleModifier(this.currentFlag(flag), this.inheritedFlag(flag));
 
-    this.pendingPatch[flag] = next;
+    this.commit.pending[flag] = next;
     this.updateToggleStates();
-    this.scheduleCommit(view);
-  }
-
-  /** Restart the settle timer; whatever has accumulated lands when it fires. */
-  private scheduleCommit(view: EditorView): void {
-    // A bake in flight owns the token. Edits that arrive meanwhile (an async
-    // Strong's toggle, a word pick) stay pending: they are written if the bake
-    // does not land, and are moot once the token is baked.
-    if (this.bakeJob.busy) return;
-    if (this.pendingTimer !== null) window.clearTimeout(this.pendingTimer);
-    this.pendingTimer = window.setTimeout(() => {
-      this.pendingTimer = null;
-      const patch = this.pendingPatch;
-      this.pendingPatch = {};
-      if (Object.keys(patch).length > 0) this.commitPatch(view, patch);
-    }, SHIFT_SETTLE_MS);
+    this.commit.schedule(view);
   }
 
   /** The reference as it will be once pending edits land. */
   private currentRef(): BibleReference {
-    return this.pendingPatch.ref ?? this.spec.ref;
+    return this.commit.pending.ref ?? this.spec.ref;
   }
 
   /** A flag's value as it will be once pending edits land. */
   private currentFlag(flag: ModifierFlag): boolean | null {
-    const pending = this.pendingPatch[flag];
+    const pending = this.commit.pending[flag];
     return pending !== undefined ? pending : this.spec[flag];
   }
 
@@ -828,31 +695,6 @@ class BibleVerseWidget extends WidgetType {
     });
   }
 
-  /** Write the accumulated edits to the document as one change. */
-  private commitPatch(view: EditorView, patch: Partial<InlineSpec>): void {
-    if (!this.containerEl || !this.containerEl.isConnected) return;
-
-    const from = view.posAtDOM(this.containerEl);
-
-    // Confirm a token really does start here before writing. Cheap insurance
-    // against a stale DOM reference, and the difference between a no-op and
-    // mangling unrelated text.
-    const line = view.state.doc.lineAt(from);
-    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
-      view.state.doc.sliceString(from, line.to)
-    );
-    if (!match || match[0] !== this.spec.token) return;
-
-    const insert = rewriteToken(match[0], patch);
-    if (insert === null) return;
-
-    view.dispatch({
-      changes: { from, to: from + match[0].length, insert },
-    });
-
-    if (patch.ref) void this.prefetchNeighbours(patch.ref);
-  }
-
   /**
    * Warm the verse cache for the steps either side of where we just landed.
    *
@@ -894,20 +736,11 @@ class BibleVerseWidget extends WidgetType {
     }
   }
 
-  /**
-   * Drop a pending timer when the widget goes away, so it cannot fire against
-   * detached DOM. Any taps not yet written are lost, which needs an external
-   * document change within the settle window to happen at all — and a dispatch
-   * from here would re-enter CodeMirror's update cycle, which is worse.
-   */
+  /** Cancel every timer when the widget goes away, so none fires against detached DOM. */
   destroy(): void {
     this.bakeJob.destroy();
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    this.clearRevealTimer();
-    this.pendingPatch = {};
+    this.commit.destroy();
+    this.reveal.destroy();
     if (this.containerEl) releaseStrongsPopover(this.containerEl);
     this.containerEl = null;
   }

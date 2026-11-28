@@ -5914,6 +5914,206 @@ ${line}`;
 var import_state = require("@codemirror/state");
 var verseFetchedEffect = import_state.StateEffect.define();
 
+// src/reveal-controller.ts
+var REVEAL_STICKY_MS = 3e3;
+var REVEALED_CLASS = "is-revealed";
+var pointerPositions = /* @__PURE__ */ new WeakMap();
+function trackPointer(doc) {
+  if (pointerPositions.has(doc))
+    return;
+  pointerPositions.set(doc, { x: -1, y: -1 });
+  doc.addEventListener(
+    "pointermove",
+    (e) => pointerPositions.set(doc, { x: e.clientX, y: e.clientY }),
+    { passive: true }
+  );
+}
+function pointerIsInside(el) {
+  const at = pointerPositions.get(el.ownerDocument);
+  if (!at || at.x < 0)
+    return false;
+  const r = el.getBoundingClientRect();
+  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
+}
+var RevealController = class {
+  /**
+   * @param currentZone Finds the widget's strip as it is now. The widget
+   * rebuilds its strip whenever the verse re-renders, while the hold outlives
+   * any one strip, so the zone is looked up when needed rather than captured.
+   */
+  constructor(currentZone) {
+    this.currentZone = currentZone;
+    /** Non-null while a recent click is holding the control strip open. */
+    this.timer = null;
+  }
+  /** Whether a click is currently holding the strip open. */
+  get holding() {
+    return this.timer !== null;
+  }
+  /**
+   * Wire the hover reveal on a freshly built strip.
+   *
+   * CSS `:hover` alone is not enough. When a shift commits, the widget is
+   * rebuilt, and Chromium will not re-apply `:hover` to a freshly inserted
+   * element until the pointer next moves — so the controls would disappear
+   * under a stationary cursor mid-burst, exactly when they are being used. The
+   * pointer position is tracked globally and re-checked against the new zone
+   * once it lands, which restores the reveal without needing a mouse move.
+   */
+  bind(zone) {
+    var _a;
+    trackPointer(zone.ownerDocument);
+    zone.addEventListener("pointerenter", () => {
+      this.clear();
+      zone.addClass(REVEALED_CLASS);
+    });
+    zone.addEventListener("pointerleave", () => {
+      if (this.timer === null)
+        zone.removeClass(REVEALED_CLASS);
+    });
+    const win = (_a = zone.ownerDocument.defaultView) != null ? _a : window;
+    win.requestAnimationFrame(() => {
+      if (!zone.isConnected)
+        return;
+      if (pointerIsInside(zone) || this.timer !== null) {
+        zone.addClass(REVEALED_CLASS);
+      }
+    });
+  }
+  /** Hold the strip open for a moment after a click, then let hover decide. */
+  hold() {
+    const zone = this.currentZone();
+    if (zone)
+      zone.addClass(REVEALED_CLASS);
+    this.clear();
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      const current = this.currentZone();
+      if (current && !pointerIsInside(current))
+        current.removeClass(REVEALED_CLASS);
+    }, REVEAL_STICKY_MS);
+  }
+  /** Cancel the hold without touching the strip. */
+  clear() {
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+  /** The widget is going away: nothing may fire against detached DOM. */
+  destroy() {
+    this.clear();
+  }
+};
+
+// src/commit-controller.ts
+var SHIFT_SETTLE_MS = 250;
+var CommitController = class {
+  constructor(host) {
+    this.host = host;
+    this.patch = {};
+    this.timer = null;
+  }
+  /**
+   * The edits waiting to be written. The live object: the widget adds fields to
+   * it as the user clicks, and it is replaced (not cleared) when taken.
+   */
+  get pending() {
+    return this.patch;
+  }
+  /** Restart the settle timer; whatever has accumulated lands when it fires. */
+  schedule(view) {
+    if (this.host.busy())
+      return;
+    if (this.timer !== null)
+      window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      this.timer = null;
+      const patch = this.patch;
+      this.patch = {};
+      if (Object.keys(patch).length > 0)
+        this.commit(view, patch);
+    }, SHIFT_SETTLE_MS);
+  }
+  /**
+   * Take the pending edits without writing them, cancelling the timer. The bake
+   * folds them into its own single transaction instead.
+   */
+  take() {
+    this.cancelTimer();
+    const patch = this.patch;
+    this.patch = {};
+    return patch;
+  }
+  /**
+   * After a bake that did not land, write the edits it had absorbed, merged with
+   * anything clicked meanwhile, as one change.
+   */
+  restore(view, patch) {
+    const merged = { ...patch, ...this.patch };
+    this.patch = {};
+    this.cancelTimer();
+    if (Object.keys(merged).length > 0)
+      this.commit(view, merged);
+  }
+  /**
+   * Resolve where the token is now.
+   *
+   * The position is resolved here rather than captured at build time: the
+   * widget's `eq()` does not compare position, so CodeMirror reuses an instance
+   * when only its offset moved, and any stored offset would be stale.
+   * `posAtDOM` is always current. Null when the widget has no live DOM.
+   */
+  locate(view) {
+    const container = this.host.container();
+    if (!container || !container.isConnected)
+      return null;
+    const from = view.posAtDOM(container);
+    const line = view.state.doc.lineAt(from);
+    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
+      view.state.doc.sliceString(from, line.to)
+    );
+    return { from, lineTo: line.to, matched: match ? match[0] : null };
+  }
+  /**
+   * Write the accumulated edits to the document as one change.
+   *
+   * The token is re-matched at the resolved offset before writing — if anything
+   * has shifted underneath us, bail rather than corrupt the note. Cheap
+   * insurance against a stale DOM reference, and the difference between a no-op
+   * and mangling unrelated text.
+   */
+  commit(view, patch) {
+    var _a, _b;
+    const at = this.locate(view);
+    if (!at || at.matched === null || at.matched !== this.host.token())
+      return;
+    const insert = rewriteToken(at.matched, patch);
+    if (insert === null)
+      return;
+    view.dispatch({
+      changes: { from: at.from, to: at.from + at.matched.length, insert }
+    });
+    (_b = (_a = this.host).committed) == null ? void 0 : _b.call(_a, patch);
+  }
+  /**
+   * Drop a pending timer when the widget goes away, so it cannot fire against
+   * detached DOM. Any taps not yet written are lost, which needs an external
+   * document change within the settle window to happen at all — and a dispatch
+   * from here would re-enter CodeMirror's update cycle, which is worse.
+   */
+  destroy() {
+    this.cancelTimer();
+    this.patch = {};
+  }
+  cancelTimer() {
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+};
+
 // src/inline-bake.ts
 var COMPARISON_BAKE_NOTICE = "Bake one translation at a time; comparison passages cannot be baked from this button.";
 var BAKE_FAILED_NOTICE = "Could not fetch this passage. The live token is unchanged; try Bake again.";
@@ -6007,27 +6207,6 @@ var InlineBakeJob = class {
 };
 
 // src/view-plugin.ts
-var SHIFT_SETTLE_MS = 250;
-var REVEAL_STICKY_MS = 3e3;
-var REVEALED_CLASS = "is-revealed";
-var pointerPositions = /* @__PURE__ */ new WeakMap();
-function trackPointer(doc) {
-  if (pointerPositions.has(doc))
-    return;
-  pointerPositions.set(doc, { x: -1, y: -1 });
-  doc.addEventListener(
-    "pointermove",
-    (e) => pointerPositions.set(doc, { x: e.clientX, y: e.clientY }),
-    { passive: true }
-  );
-}
-function pointerIsInside(el) {
-  const at = pointerPositions.get(el.ownerDocument);
-  if (!at || at.x < 0)
-    return false;
-  const r = el.getBoundingClientRect();
-  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom;
-}
 var BibleVerseRejectionWidget = class extends import_view.WidgetType {
   constructor(message) {
     super();
@@ -6055,16 +6234,26 @@ var BibleVerseWidget = class extends import_view.WidgetType {
      */
     this.containerEl = null;
     /**
-     * Pending state for a burst of shift clicks. Clicks accumulate here and are
-     * written to the document once, after SHIFT_SETTLE_MS of quiet — so following
-     * a teacher through ten verses is one document change and one undo step
-     * rather than ten of each, and the widget survives the burst instead of being
-     * torn down and refetched on every tap.
+     * Pending edits from a burst of strip clicks, written to the document once
+     * after a quiet period (#49): one document change and one undo step rather
+     * than one per tap, and the widget survives the burst.
      */
-    this.pendingPatch = {};
-    this.pendingTimer = null;
-    /** Non-null while a recent click is holding the control strip open. */
-    this.revealTimer = null;
+    this.commit = new CommitController({
+      container: () => this.containerEl,
+      token: () => this.spec.token,
+      busy: () => this.bakeJob.busy,
+      committed: (patch) => {
+        if (patch.ref)
+          void this.prefetchNeighbours(patch.ref);
+      }
+    });
+    /** Hover reveal and the hold after a click; looks the strip up as it is now. */
+    this.reveal = new RevealController(
+      () => {
+        var _a, _b;
+        return (_b = (_a = this.containerEl) == null ? void 0 : _a.querySelector(".bible-verse-shift-zone")) != null ? _b : null;
+      }
+    );
     /** One in-flight bake per widget; destroyed jobs may never dispatch. */
     this.bakeJob = new InlineBakeJob((message) => new import_obsidian9.Notice(message));
   }
@@ -6178,58 +6367,11 @@ var BibleVerseWidget = class extends import_view.WidgetType {
     if (this.spec.translations.length < 2)
       this.renderStrongsButton(controls, view);
     this.renderBakeButton(controls, view);
-    this.bindReveal(zone);
-  }
-  /**
-   * Wire the hover reveal.
-   *
-   * CSS `:hover` alone is not enough. When a shift commits, the widget is
-   * rebuilt, and Chromium will not re-apply `:hover` to a freshly inserted
-   * element until the pointer next moves — so the controls would disappear
-   * under a stationary cursor mid-burst, exactly when they are being used. The
-   * pointer position is tracked globally and re-checked against the new zone
-   * once it lands, which restores the reveal without needing a mouse move.
-   */
-  bindReveal(zone) {
-    var _a;
-    trackPointer(zone.ownerDocument);
-    zone.addEventListener("pointerenter", () => {
-      this.clearRevealTimer();
-      zone.addClass(REVEALED_CLASS);
-    });
-    zone.addEventListener("pointerleave", () => {
-      if (this.revealTimer === null)
-        zone.removeClass(REVEALED_CLASS);
-    });
-    const win = (_a = zone.ownerDocument.defaultView) != null ? _a : window;
-    win.requestAnimationFrame(() => {
-      if (!zone.isConnected)
-        return;
-      if (pointerIsInside(zone) || this.revealTimer !== null) {
-        zone.addClass(REVEALED_CLASS);
-      }
-    });
+    this.reveal.bind(zone);
   }
   /** Hold the strip open for a moment after a click, then let hover decide. */
   holdRevealed() {
-    var _a;
-    const zone = (_a = this.containerEl) == null ? void 0 : _a.querySelector(".bible-verse-shift-zone");
-    if (zone)
-      zone.addClass(REVEALED_CLASS);
-    this.clearRevealTimer();
-    this.revealTimer = window.setTimeout(() => {
-      var _a2;
-      this.revealTimer = null;
-      const current = (_a2 = this.containerEl) == null ? void 0 : _a2.querySelector(".bible-verse-shift-zone");
-      if (current && !pointerIsInside(current))
-        current.removeClass(REVEALED_CLASS);
-    }, REVEAL_STICKY_MS);
-  }
-  clearRevealTimer() {
-    if (this.revealTimer !== null) {
-      window.clearTimeout(this.revealTimer);
-      this.revealTimer = null;
-    }
+    this.reveal.hold();
   }
   renderShiftButton(controls, view, delta) {
     const { ref, numberOfVerses } = this.spec;
@@ -6360,19 +6502,14 @@ var BibleVerseWidget = class extends import_view.WidgetType {
     const container = this.containerEl;
     if (!(container == null ? void 0 : container.isConnected))
       return;
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    const patch = this.pendingPatch;
-    this.pendingPatch = {};
+    const patch = this.commit.take();
     const patched = Object.keys(patch).length > 0;
     const finalToken = patched ? rewriteToken(this.spec.token, patch) : this.spec.token;
     const finalMatch = finalToken == null ? void 0 : finalToken.match(new RegExp(`^(?:${INLINE_TOKEN_SOURCE})$`));
     const spec = finalMatch ? parseInlineSpec(inlineTokenContent(finalMatch).trim()) : null;
     if (!finalToken || !spec) {
       new import_obsidian9.Notice(BAKE_STALE_NOTICE);
-      this.restorePendingPatch(view, patch);
+      this.commit.restore(view, patch);
       return;
     }
     btn.disabled = true;
@@ -6404,33 +6541,19 @@ var BibleVerseWidget = class extends import_view.WidgetType {
         view.dispatch(result.change);
         written = true;
       } else if (result.outcome !== "cancelled") {
-        this.restorePendingPatch(view, patch);
+        this.commit.restore(view, patch);
       }
     } catch (e) {
       console.error("Bible Verse Live Preview: bake failed", e);
       new import_obsidian9.Notice(BAKE_FAILED_NOTICE);
       if (!written)
-        this.restorePendingPatch(view, patch);
+        this.commit.restore(view, patch);
     } finally {
       if (btn.isConnected) {
         btn.disabled = false;
         btn.setAttr("aria-busy", "false");
       }
     }
-  }
-  /**
-   * After a bake that did not land, write the shift/toggle clicks it had
-   * absorbed, merged with anything clicked meanwhile, as one change.
-   */
-  restorePendingPatch(view, patch) {
-    const merged = { ...patch, ...this.pendingPatch };
-    this.pendingPatch = {};
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    if (Object.keys(merged).length > 0)
-      this.commitPatch(view, merged);
   }
   paintStrongsButton(btn) {
     const on = this.currentStrongs();
@@ -6442,27 +6565,27 @@ var BibleVerseWidget = class extends import_view.WidgetType {
   }
   async applyStrongsToggle(view, btn) {
     if (this.currentStrongs()) {
-      this.pendingPatch.strongs = false;
-      this.pendingPatch.transliterate = [];
-      this.pendingPatch.meanings = {};
+      this.commit.pending.strongs = false;
+      this.commit.pending.transliterate = [];
+      this.commit.pending.meanings = {};
     } else {
       const reason = await this.spec.plugin.strongsUnavailable({ ...this.spec.inline, ref: this.currentRef() });
       if (reason) {
         new import_obsidian9.Notice(reason);
         return;
       }
-      this.pendingPatch.strongs = true;
+      this.commit.pending.strongs = true;
     }
     this.paintStrongsButton(btn);
-    this.scheduleCommit(view);
+    this.commit.schedule(view);
   }
   /** Whether the layer is on once pending edits land. */
   currentStrongs() {
     var _a, _b, _c;
     return strongsActive({
-      strongs: (_a = this.pendingPatch.strongs) != null ? _a : this.spec.inline.strongs,
-      transliterate: (_b = this.pendingPatch.transliterate) != null ? _b : this.spec.inline.transliterate,
-      meanings: (_c = this.pendingPatch.meanings) != null ? _c : this.spec.inline.meanings
+      strongs: (_a = this.commit.pending.strongs) != null ? _a : this.spec.inline.strongs,
+      transliterate: (_b = this.commit.pending.transliterate) != null ? _b : this.spec.inline.transliterate,
+      meanings: (_c = this.commit.pending.meanings) != null ? _c : this.spec.inline.meanings
     });
   }
   /**
@@ -6503,28 +6626,24 @@ var BibleVerseWidget = class extends import_view.WidgetType {
   strongsWriter(view) {
     return {
       setWords: (state) => {
-        this.pendingPatch.strongs = true;
-        this.pendingPatch.transliterate = state.transliterate;
-        this.pendingPatch.meanings = state.meanings;
-        this.scheduleCommit(view);
+        this.commit.pending.strongs = true;
+        this.commit.pending.transliterate = state.transliterate;
+        this.commit.pending.meanings = state.meanings;
+        this.commit.schedule(view);
       },
       insertLineBelow: (word, sense, meaningLabel) => this.insertLineBelow(view, formatInsertLine(word, sense, meaningLabel))
     };
   }
   /** Add one line after the line holding this token. */
   insertLineBelow(view, text) {
-    if (!this.containerEl || !this.containerEl.isConnected)
+    const at = this.commit.locate(view);
+    if (!at)
       return;
-    const from = view.posAtDOM(this.containerEl);
-    const line = view.state.doc.lineAt(from);
-    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
-      view.state.doc.sliceString(from, line.to)
-    );
-    if (!match || match[0] !== this.spec.token) {
+    if (at.matched !== this.spec.token) {
       new import_obsidian9.Notice("Could not find this verse in the note to update it.");
       return;
     }
-    view.dispatch({ changes: { from: line.to, insert: `
+    view.dispatch({ changes: { from: at.lineTo, insert: `
 ${text}` } });
   }
   /** Set a toggle's on/off look, pinned state, and description. */
@@ -6561,10 +6680,10 @@ ${text}` } });
     const shifted = shiftReference(this.currentRef(), target, delta, this.spec.numberOfVerses);
     if (!shifted)
       return;
-    this.pendingPatch.ref = shifted;
+    this.commit.pending.ref = shifted;
     this.showPendingReference(shifted);
     this.updateButtonStates();
-    this.scheduleCommit(view);
+    this.commit.schedule(view);
   }
   /**
    * Cycle a formatting flag and queue the change (#51).
@@ -6576,32 +6695,18 @@ ${text}` } });
    */
   applyToggle(view, flag) {
     const next = cycleModifier(this.currentFlag(flag), this.inheritedFlag(flag));
-    this.pendingPatch[flag] = next;
+    this.commit.pending[flag] = next;
     this.updateToggleStates();
-    this.scheduleCommit(view);
-  }
-  /** Restart the settle timer; whatever has accumulated lands when it fires. */
-  scheduleCommit(view) {
-    if (this.bakeJob.busy)
-      return;
-    if (this.pendingTimer !== null)
-      window.clearTimeout(this.pendingTimer);
-    this.pendingTimer = window.setTimeout(() => {
-      this.pendingTimer = null;
-      const patch = this.pendingPatch;
-      this.pendingPatch = {};
-      if (Object.keys(patch).length > 0)
-        this.commitPatch(view, patch);
-    }, SHIFT_SETTLE_MS);
+    this.commit.schedule(view);
   }
   /** The reference as it will be once pending edits land. */
   currentRef() {
     var _a;
-    return (_a = this.pendingPatch.ref) != null ? _a : this.spec.ref;
+    return (_a = this.commit.pending.ref) != null ? _a : this.spec.ref;
   }
   /** A flag's value as it will be once pending edits land. */
   currentFlag(flag) {
-    const pending = this.pendingPatch[flag];
+    const pending = this.commit.pending[flag];
     return pending !== void 0 ? pending : this.spec[flag];
   }
   /**
@@ -6651,26 +6756,6 @@ ${text}` } });
       btn.disabled = !canEnd && !canStart;
     });
   }
-  /** Write the accumulated edits to the document as one change. */
-  commitPatch(view, patch) {
-    if (!this.containerEl || !this.containerEl.isConnected)
-      return;
-    const from = view.posAtDOM(this.containerEl);
-    const line = view.state.doc.lineAt(from);
-    const match = new RegExp(`^(?:${INLINE_TOKEN_SOURCE})`).exec(
-      view.state.doc.sliceString(from, line.to)
-    );
-    if (!match || match[0] !== this.spec.token)
-      return;
-    const insert = rewriteToken(match[0], patch);
-    if (insert === null)
-      return;
-    view.dispatch({
-      changes: { from, to: from + match[0].length, insert }
-    });
-    if (patch.ref)
-      void this.prefetchNeighbours(patch.ref);
-  }
   /**
    * Warm the verse cache for the steps either side of where we just landed.
    *
@@ -6704,20 +6789,11 @@ ${text}` } });
       }
     }
   }
-  /**
-   * Drop a pending timer when the widget goes away, so it cannot fire against
-   * detached DOM. Any taps not yet written are lost, which needs an external
-   * document change within the settle window to happen at all — and a dispatch
-   * from here would re-enter CodeMirror's update cycle, which is worse.
-   */
+  /** Cancel every timer when the widget goes away, so none fires against detached DOM. */
   destroy() {
     this.bakeJob.destroy();
-    if (this.pendingTimer !== null) {
-      window.clearTimeout(this.pendingTimer);
-      this.pendingTimer = null;
-    }
-    this.clearRevealTimer();
-    this.pendingPatch = {};
+    this.commit.destroy();
+    this.reveal.destroy();
     if (this.containerEl)
       releaseStrongsPopover(this.containerEl);
     this.containerEl = null;
@@ -7021,7 +7097,7 @@ function decideWhatsNew(state) {
 var import_obsidian11 = require("obsidian");
 
 // CHANGELOG.md
-var CHANGELOG_default = '# Changelog\r\n\r\nAll notable changes to Bible Verse are documented here.\r\n\r\n## [Unreleased]\r\n\r\n### Added\r\n\r\n- **Bake one passage from its mouse controls** \u2014 hover a live verse in Live Preview and click the new lock button beside the other verse controls. The passage becomes the usual baked Bible block, with its current formatting and Strong\'s choices preserved. It works even when automatic inline baking is off. Comparison passages can\'t be baked this way; if a fetch fails, the live verse stays unchanged so you can try again.\r\n\r\n### Fixed\r\n\r\n- **Obsidian starts faster** \u2014 Bible Verse used to read every verse it had saved, one file at a time, before Obsidian could finish starting, so startup got slower the more verses you had looked up. Now nothing is read at startup, and opening a note reads only the saved verses in that note. Verses come from your saved copy as before, not the internet.\r\n- **Baking a verse that sits in a sentence keeps the note intact** \u2014 when a reference had other text on the same line, such as `See {John 3:16} today`, baking put the Bible block in the middle of that line, which broke how the rest of the note displayed. The block now goes on its own lines: the text before it stays where it was and the text after it moves to the line below. Inside a quote, callout or list, the block stays inside it, including nested ones and lines that continue a quote or list item without repeating its `>` or indent. Notes with Windows line endings keep them. This applies to the Bake button, to automatic inline baking and to baking the whole vault.\r\n- **Verses in spots that can\'t hold a Bible block are left alone** \u2014 a verse isn\'t baked when it sits inside code, a heading, a table, a link, a wikilink or embed, other formatting such as a highlight or inline math, front matter, a `$$` math block, a `%%` comment, a footnote, or a paragraph that has a block ID. The note stays unchanged and a notice says so. Baking a whole note or the vault skips those verses before fetching them, bakes the rest, and reports how many were skipped.\r\n\r\n## [1.12.4] \u2014 2026-11-05\r\n\r\n### Added\r\n\r\n- **See every verse that uses a Strong\'s word** \u2014 in the Strong\'s pop-up, the number at the top (such as **G4678** for *sophia*, "wisdom", or **H0430** for *elohim*, "God") is now a link. Click it to open a concordance in your browser listing every verse with that word. Hover it for "See all uses of G4678". The pop-up stays open, and picking a meaning, **Show "\u2026"** and **Insert below** work as before.\r\n- **Choose where the Strong\'s number links** \u2014 **Strong\'s number link** in settings picks the site: **Bible Hub** (the default), **STEPBible** or **Blue Letter Bible**. Bible Hub\'s page for the number has its Englishman\'s Concordance, every verse with that word, and covers every sense of it (H0430, not just H0430G "God"). A few numbers Bible Hub has no page for, beyond G5624 and H8674, open on STEPBible instead. STEPBible searches the sense the pop-up shows, such as H0430G "God"; if that sense couldn\'t be loaded, the link goes to Blue Letter Bible. Blue Letter Bible opens its lexicon page and KJV concordance. If you\'d already changed other settings, they\'re kept as they were.\r\n\r\n### Fixed\r\n\r\n- **Comparisons can include a link-only translation** \u2014 `{Romans 8:28, KJV, NIV}` used to drop the NIV column in Reading view, or show "Could not load Romans 8:28" in Live Preview. NIV, NKJV, NLT, AMP, CSB, NASB, and ESV without an API key now appear as a labeled column that opens the passage on your Bible website, beside the full text of the other translations. Separate them with commas, as in `{Romans 8:28, KJV, NIV}`.\r\n\r\n## [1.12.3] \u2014 2026-11-03\r\n\r\n### Added\r\n\r\n- **Pick the bold gloss in any Strong\'s entry** \u2014 the bold word at the top of a lexicon entry, such as *greediness* for "covetousness" in Ephesians 5:3 (G4124), could only be read, even when none of the numbered meanings below it used that word. It\'s now the first row of the list, without a number: pick it to show "greediness" in the verse, pick it again to bring back the King James word, and **Insert below** bolds it in the inserted line. With **Pick single words from lexicon meanings** on, a gloss of several words can be picked one word at a time. When a numbered meaning already says exactly the same thing, such as "to trust", the gloss stays a plain heading.\r\n\r\n### Changed\r\n\r\n- Cleaned up the styles and settings code that Obsidian\'s plugin review flagged: link and Strong\'s underlines, the version line at the bottom of settings, and how Strong\'s words are built. Nothing looks or works differently.\r\n- **Contributing guide:** the README now links a short CONTRIBUTING.md on building, testing and opening a pull request.\r\n\r\n## [1.12.2] \u2014 2026-10-27\r\n\r\n### Fixed\r\n\r\n- **Strong\'s words with a single meaning can be picked too** \u2014 when a lexicon entry has no numbered meanings, such as *trying* in James 1:3 (G1383, "testing"), its gloss was a plain bold label you couldn\'t choose. It\'s now a meaning row like 1, 1a or 2 in any other entry: pick it to show "testing" in the verse, pick it again to bring back the King James word, and **Insert below** bolds it in the inserted line. A gloss of several words, such as "Greek, Gentile", can be picked one word at a time with **Pick single words from lexicon meanings** on. Entries that already have numbered meanings are unchanged.\r\n\r\n### Changed\r\n\r\n- **Version in settings** \u2014 the bottom of the Bible Verse settings tab now shows which version you\'re running, such as "Bible Verse 1.12.2".\r\n\r\n## [1.12.1] \u2014 2026-10-23\r\n\r\n### Fixed\r\n\r\n- **Baking a Strong\'s verse keeps what\'s on screen** \u2014 adding `bake` to a verse with transliterations or lexicon meanings, baking it as a native callout, or using the bake commands used to write the plain King James text and lose every choice you\'d made. The baked text now reads the way the screen does: transliterations in italics, meanings in \u231C \u231D, labelled KJV-Strong\'s and credited to the STEPBible lexicon. Your choices are recorded in the baked block too, so **Refresh baked verses** keeps them.\r\n- **"KJV-Strong\'s" instead of a separate label** \u2014 a verse with transliterations or meanings carried a "with transliteration and lexicon meanings" label that sat away from the reference and read like a stray tooltip. Now the reference itself names the translation: "Proverbs 3:5 (KJV-Strong\'s)". Hover it for the STEPBible credit.\r\n- **Release notes for 1.12.0** \u2014 they didn\'t appear after updating to 1.12.0. In short: 1.12.0 added Strong\'s numbers and the STEPBible lexicon on King James verses. Put the cursor in a verse, run **Toggle Strong\'s on this verse**, and hover a word for its entry; click it, or pick one of its meanings, to show that in the verse instead. The README has the full guide.\r\n\r\n### Coming soon\r\n\r\n- **A video on using Strong\'s** \u2014 a short walkthrough of the Strong\'s feature is in the works. It\'ll be linked from the README, and from these notes, when it\'s ready.\r\n\r\n## [1.12.0] \u2014 2026-10-23\r\n\r\n### Added\r\n\r\n**Strong\'s numbers and the STEPBible lexicon, on King James verses.** Look into the Hebrew and Greek behind a verse without leaving your note.\r\n\r\n- **Turn it on** \u2014 put the cursor in a verse such as `{Proverbs 3:5}` and run **Toggle Strong\'s on this verse** from the command palette, or hover the reference and click the new Strong\'s button (the languages icon) next to the verse controls. Words that have a Strong\'s number get a dotted underline.\r\n- **Hover a word** to see its Strong\'s number, transliteration, Hebrew or Greek lemma, gloss and definition. *LORD* in Proverbs 3:5 shows H3068, *ye.ho.vah*, "LORD".\r\n- **Click a word** to show it in the verse as its transliteration. Click it again to bring back the King James word.\r\n- **Pick a meaning** \u2014 the definition\'s numbered meanings (1, 1a, 1b\u2026) are clickable. Pick one and the verse shows it in place of the word: "In all thy \u231Cjourney\u231D acknowledge him" for *ways* (H1870, 1b). Verb meanings drop their leading "to" so they read in the sentence.\r\n- **Pick a single word from a meaning**, such as *ignore* from "to forget, ignore, wither", by turning on **Pick single words from lexicon meanings** in settings. It\'s off by default.\r\n- **Insert below** adds the word\'s full lexicon entry as a line under the verse, ready for study notes, with any meaning you picked in bold.\r\n\r\nYour choices are saved in the note and survive a reload. Whenever a verse shows anything other than the King James words, it\'s labelled "with transliteration" or "with lexicon meanings", and hovering a changed word shows what it replaced. Lexicon text is credited to the STEPBible lexicon (CC BY 4.0, STEPBible.org / Tyndale House) in the popover, on every inserted line, and in settings.\r\n\r\nWorks in Live Preview and Reading view. ESV, the link-only translations and side-by-side comparisons don\'t have Strong\'s data, so you\'ll get a short notice and nothing changes.\r\n\r\n## [1.11.0] \u2014 2026-10-22\r\n\r\n### Added\r\n\r\n- **What\'s new after an update** \u2014 the first time Obsidian starts after Bible Verse updates, a short pop-up shows what changed in the new version, with a link to ask questions or share ideas in Discussions. It appears once per update, never on a fresh install, and can be turned off with "Show what\'s new after updates" in settings. The "Show what\'s new" command opens it any time.\r\n- **A map of supported translations** \u2014 the README now has a chart of which translations Bible Verse can show, and a Request a translation button that opens a GitHub issue form.\r\n\r\n### Fixed\r\n\r\n- **Verse controls in pop-out windows** \u2014 hovering a verse in a note opened in a separate Obsidian window now reliably reveals the verse controls, including right after you edit the reference. Previously the reveal check ran on the main window and could miss.\r\n- Removed leftover support for multi-chapter spans (such as `John 3:16-4:20`), which Bible Verse already refuses, so a reference the plugin writes out can always be read back in. No change in behavior is expected.\r\n\r\n## [1.10.0] \u2014 2026-10-08\r\n\r\n### Changed\r\n\r\n- **A lone verse hides its verse number by default** \u2014 a reference that resolves to exactly one verse (`{John 3:16}`) no longer shows `16.`. Asking explicitly still wins: inline `v` / `no-v`, or `numbers: true` / `numbers: false` in a `bible` code block. Ranges, comma lists and whole chapters still follow the "Show verse numbers" setting. This applies everywhere a verse renders: Live Preview, Reading view, `bible` code blocks, comparison views, ESV, and baked text.\r\n- **Reading-view comparisons obey `v` / `no-v`** \u2014 inline comparisons such as `{John 3:16, KJV, WEB, v}` now honor the token in Reading view, matching Live Preview.\r\n\r\n## [1.8.1] \u2014 2026-08-12\r\n\r\n### Added\r\n\r\n- **Settings are searchable** \u2014 on Obsidian 1.13 and later the settings tab is built with the declarative settings API, so every option now turns up in Obsidian\'s settings search. The token forms are indexed as well: searching `para`, `eoc` or `KJV` finds the syntax reference. Older Obsidian versions are unaffected and keep the existing settings tab.\r\n\r\n### Changed\r\n\r\n- Setting labels, dropdown options, and the token-syntax table now live in one place shared by both settings paths, so the two can\'t drift apart.\r\n- Declared the JavaScript library level the code actually uses (ES2020) and moved DOM construction to Obsidian\'s `createEl` / `createSpan` helpers. This clears 32 warnings from Obsidian\'s plugin review scan; there is no change in behavior.\r\n\r\n### Known issues\r\n\r\n- On Obsidian 1.13+, turning off "show verse numbers" no longer greys out "new line per verse" immediately \u2014 the row updates the next time the settings tab is drawn. Obsidian\'s API for the instant update requires a `minAppVersion` of 1.13.0, which would drop support for older versions.\r\n\r\n## [1.8.0] \u2014 2026-08-05\r\n\r\n### Added\r\n\r\n- **Doubled braces are accepted** \u2014 `{{John 3:16}}` now renders as a single token in Live Preview, Reading view, and the baker. Previously only the inner `{\u2026}` matched, leaving a stray `{` and `}` bracketing the rendered verse. Unbalanced braces (`{{ref}` / `{ref}}`) are unchanged: the inner pair matches and the odd brace stays as text.\r\n\r\n### Changed\r\n\r\n- The `{ref}` token pattern lives in one place (`INLINE_TOKEN_SOURCE` in `parser.ts`) instead of being hand-copied into the Live Preview plugin, the Reading-view postprocessor, and the baker, so the three can no longer drift apart.\r\n- Autocomplete tracks the opening brace depth: accepting a suggestion inside `{{\u2026` closes with `}}` and moves the cursor past both, never past more closing braces than are actually present.\r\n\r\n## [1.6.5] \u2014 2026-07-04\r\n\r\n### Added\r\n\r\n- **Bake to a native, collapsible callout** \u2014 the new `native-callout` display style (token `native-callout` / `nco`) writes a verse permanently into your note as a real Obsidian callout (`> [!quote]+ [John 3:16 (KJV)](\u2026)`), so it inherits your theme, icon packs, and native fold behavior. Use `nco-` to start it collapsed, `nco+` to force expanded. The callout type (default `quote`) is configurable in settings.\r\n- **`bake` token** \u2014 `{ref, bake}` bakes a reference into a ` ```bible ` code block on render.\r\n\r\nBaking is one-way: once written, the text is ordinary Markdown and the plugin no longer tracks it. In the editor a "will bake" pill is shown; the bake happens when the note renders in Reading view.\r\n\r\n## [1.6.4] \u2014 2026-07-03\r\n\r\n### Added\r\n\r\n- **ESV (English Standard Version) inline text** \u2014 display ESV as text using your own free API key from [api.esv.org](https://api.esv.org). The required Crossway attribution is shown automatically; without a key, ESV falls back to a link.\r\n- **In-plugin feedback** \u2014 a "Send feedback" button in settings and a "Report a bug on GitHub" command.\r\n- **GitHub issue templates** \u2014 structured bug-report and feature-request forms.\r\n\r\n### Fixed\r\n\r\n- **`nl` now takes effect in the inline display style** \u2014 "new line per verse" was silently ignored for `inline`; each verse now breaks correctly (without reintroducing the Live Preview blank-line issue).\r\n- **ESV honors `nl` / `no-nl`** consistently with the HelloAO translations, and its poetry/paragraph breaks are normalized to match.\r\n- Removed a redundant inline `(ESV)` marker now that attribution is handled explicitly.\r\n\r\n## [1.6.3] \u2014 2026-06-08\r\n\r\n### Fixed\r\n\r\n- **Verse double-spacing in Live Preview** \u2014 Verses in `nl` mode were rendering with a blank line between each verse in Live Preview (edit mode) while appearing correctly in reading mode. Root cause: CodeMirror 6\'s editor inherits `white-space: pre-wrap` into rendered content, causing the whitespace text nodes that Obsidian\'s markdown renderer emits after each `<br>` to render as real line breaks. Fixed by explicitly setting `white-space: normal` on the verse body container.\r\n- **Inline style line breaks** \u2014 `{ref, inline}` displayed verses on separate lines instead of as continuous quoted text, in both reading mode and Live Preview. Root cause: `<br>` elements from the markdown renderer were left in place after paragraph unwrapping. Fixed by replacing `<br>` with a space in the inline rendering path.\r\n\r\n## [1.6.2] \u2014 2026-05-20\r\n\r\n### Added\r\n\r\n- Reading sections (`para` mode) \u2014 display a full chapter with paragraph groupings preserved, matching the structure of the original text\r\n- IntelliSense helper mode \u2014 after accepting a verse suggestion, a follow-up menu offers common modifiers (callout, sidebar, verse numbers, etc.)\r\n- Inline syntax examples and collapsible quick-reference in the settings tab\r\n\r\n### Fixed\r\n\r\n- KJV pilcrow (`\xB6`) character stripped before verse-number prepend to prevent broken line breaks\r\n- Paragraph spacing normalised across inline and block display styles\r\n- Verse number list markers escaped so `1.` is not misread as a markdown ordered list\r\n\r\n## [1.6.0] \u2014 2026-04-25\r\n\r\n### Added\r\n\r\n- Initial public release prepared for Obsidian community plugin submission\r\n- Inline `{ref}` syntax with support for translation override, style override, verse numbers, and new-line-per-verse flags\r\n- Display styles: callout, sidebar, blockquote, inline\r\n- Side-by-side translation comparison (`{ref, KJV, NIV}`)\r\n- Baked verse text via `Bake` and `Refresh` commands\r\n- Verse cache with optional persistence\r\n- Quick Insert command palette modal\r\n- Settings tab with per-option syntax examples\r\n';
+var CHANGELOG_default = '# Changelog\n\nAll notable changes to Bible Verse are documented here.\n\n## [Unreleased]\n\n## [1.13.0] \u2014 2026-11-17\n\n### Added\n\n- **Bake one passage from its mouse controls** \u2014 hover a live verse in Live Preview and click the new lock button beside the other verse controls. The passage becomes the usual baked Bible block, with its current formatting and Strong\'s choices preserved. It works even when automatic inline baking is off. Comparison passages can\'t be baked this way; if a fetch fails, the live verse stays unchanged so you can try again.\n\n### Fixed\n\n- **Obsidian starts faster** \u2014 Bible Verse used to read every verse it had saved, one file at a time, before Obsidian could finish starting, so startup got slower the more verses you had looked up. Now nothing is read at startup, and opening a note reads only the saved verses in that note. Verses come from your saved copy as before, not the internet.\n- **Baking a verse that sits in a sentence keeps the note intact** \u2014 when a reference had other text on the same line, such as `See {John 3:16} today`, baking put the Bible block in the middle of that line, which broke how the rest of the note displayed. The block now goes on its own lines: the text before it stays where it was and the text after it moves to the line below. Inside a quote, callout or list, the block stays inside it, including nested ones and lines that continue a quote or list item without repeating its `>` or indent. Notes with Windows line endings keep them. This applies to the Bake button, to automatic inline baking and to baking the whole vault.\n- **Verses in spots that can\'t hold a Bible block are left alone** \u2014 a verse isn\'t baked when it sits inside code, a heading, a table, a link, a wikilink or embed, other formatting such as a highlight or inline math, front matter, a `$$` math block, a `%%` comment, a footnote, or a paragraph that has a block ID. The note stays unchanged and a notice says so. Baking a whole note or the vault skips those verses before fetching them, bakes the rest, and reports how many were skipped.\n\n## [1.12.4] \u2014 2026-11-05\n\n### Added\n\n- **See every verse that uses a Strong\'s word** \u2014 in the Strong\'s pop-up, the number at the top (such as **G4678** for *sophia*, "wisdom", or **H0430** for *elohim*, "God") is now a link. Click it to open a concordance in your browser listing every verse with that word. Hover it for "See all uses of G4678". The pop-up stays open, and picking a meaning, **Show "\u2026"** and **Insert below** work as before.\n- **Choose where the Strong\'s number links** \u2014 **Strong\'s number link** in settings picks the site: **Bible Hub** (the default), **STEPBible** or **Blue Letter Bible**. Bible Hub\'s page for the number has its Englishman\'s Concordance, every verse with that word, and covers every sense of it (H0430, not just H0430G "God"). A few numbers Bible Hub has no page for, beyond G5624 and H8674, open on STEPBible instead. STEPBible searches the sense the pop-up shows, such as H0430G "God"; if that sense couldn\'t be loaded, the link goes to Blue Letter Bible. Blue Letter Bible opens its lexicon page and KJV concordance. If you\'d already changed other settings, they\'re kept as they were.\n\n### Fixed\n\n- **Comparisons can include a link-only translation** \u2014 `{Romans 8:28, KJV, NIV}` used to drop the NIV column in Reading view, or show "Could not load Romans 8:28" in Live Preview. NIV, NKJV, NLT, AMP, CSB, NASB, and ESV without an API key now appear as a labeled column that opens the passage on your Bible website, beside the full text of the other translations. Separate them with commas, as in `{Romans 8:28, KJV, NIV}`.\n\n## [1.12.3] \u2014 2026-11-03\n\n### Added\n\n- **Pick the bold gloss in any Strong\'s entry** \u2014 the bold word at the top of a lexicon entry, such as *greediness* for "covetousness" in Ephesians 5:3 (G4124), could only be read, even when none of the numbered meanings below it used that word. It\'s now the first row of the list, without a number: pick it to show "greediness" in the verse, pick it again to bring back the King James word, and **Insert below** bolds it in the inserted line. With **Pick single words from lexicon meanings** on, a gloss of several words can be picked one word at a time. When a numbered meaning already says exactly the same thing, such as "to trust", the gloss stays a plain heading.\n\n### Changed\n\n- Cleaned up the styles and settings code that Obsidian\'s plugin review flagged: link and Strong\'s underlines, the version line at the bottom of settings, and how Strong\'s words are built. Nothing looks or works differently.\n- **Contributing guide:** the README now links a short CONTRIBUTING.md on building, testing and opening a pull request.\n\n## [1.12.2] \u2014 2026-10-27\n\n### Fixed\n\n- **Strong\'s words with a single meaning can be picked too** \u2014 when a lexicon entry has no numbered meanings, such as *trying* in James 1:3 (G1383, "testing"), its gloss was a plain bold label you couldn\'t choose. It\'s now a meaning row like 1, 1a or 2 in any other entry: pick it to show "testing" in the verse, pick it again to bring back the King James word, and **Insert below** bolds it in the inserted line. A gloss of several words, such as "Greek, Gentile", can be picked one word at a time with **Pick single words from lexicon meanings** on. Entries that already have numbered meanings are unchanged.\n\n### Changed\n\n- **Version in settings** \u2014 the bottom of the Bible Verse settings tab now shows which version you\'re running, such as "Bible Verse 1.12.2".\n\n## [1.12.1] \u2014 2026-10-23\n\n### Fixed\n\n- **Baking a Strong\'s verse keeps what\'s on screen** \u2014 adding `bake` to a verse with transliterations or lexicon meanings, baking it as a native callout, or using the bake commands used to write the plain King James text and lose every choice you\'d made. The baked text now reads the way the screen does: transliterations in italics, meanings in \u231C \u231D, labelled KJV-Strong\'s and credited to the STEPBible lexicon. Your choices are recorded in the baked block too, so **Refresh baked verses** keeps them.\n- **"KJV-Strong\'s" instead of a separate label** \u2014 a verse with transliterations or meanings carried a "with transliteration and lexicon meanings" label that sat away from the reference and read like a stray tooltip. Now the reference itself names the translation: "Proverbs 3:5 (KJV-Strong\'s)". Hover it for the STEPBible credit.\n- **Release notes for 1.12.0** \u2014 they didn\'t appear after updating to 1.12.0. In short: 1.12.0 added Strong\'s numbers and the STEPBible lexicon on King James verses. Put the cursor in a verse, run **Toggle Strong\'s on this verse**, and hover a word for its entry; click it, or pick one of its meanings, to show that in the verse instead. The README has the full guide.\n\n### Coming soon\n\n- **A video on using Strong\'s** \u2014 a short walkthrough of the Strong\'s feature is in the works. It\'ll be linked from the README, and from these notes, when it\'s ready.\n\n## [1.12.0] \u2014 2026-10-23\n\n### Added\n\n**Strong\'s numbers and the STEPBible lexicon, on King James verses.** Look into the Hebrew and Greek behind a verse without leaving your note.\n\n- **Turn it on** \u2014 put the cursor in a verse such as `{Proverbs 3:5}` and run **Toggle Strong\'s on this verse** from the command palette, or hover the reference and click the new Strong\'s button (the languages icon) next to the verse controls. Words that have a Strong\'s number get a dotted underline.\n- **Hover a word** to see its Strong\'s number, transliteration, Hebrew or Greek lemma, gloss and definition. *LORD* in Proverbs 3:5 shows H3068, *ye.ho.vah*, "LORD".\n- **Click a word** to show it in the verse as its transliteration. Click it again to bring back the King James word.\n- **Pick a meaning** \u2014 the definition\'s numbered meanings (1, 1a, 1b\u2026) are clickable. Pick one and the verse shows it in place of the word: "In all thy \u231Cjourney\u231D acknowledge him" for *ways* (H1870, 1b). Verb meanings drop their leading "to" so they read in the sentence.\n- **Pick a single word from a meaning**, such as *ignore* from "to forget, ignore, wither", by turning on **Pick single words from lexicon meanings** in settings. It\'s off by default.\n- **Insert below** adds the word\'s full lexicon entry as a line under the verse, ready for study notes, with any meaning you picked in bold.\n\nYour choices are saved in the note and survive a reload. Whenever a verse shows anything other than the King James words, it\'s labelled "with transliteration" or "with lexicon meanings", and hovering a changed word shows what it replaced. Lexicon text is credited to the STEPBible lexicon (CC BY 4.0, STEPBible.org / Tyndale House) in the popover, on every inserted line, and in settings.\n\nWorks in Live Preview and Reading view. ESV, the link-only translations and side-by-side comparisons don\'t have Strong\'s data, so you\'ll get a short notice and nothing changes.\n\n## [1.11.0] \u2014 2026-10-22\n\n### Added\n\n- **What\'s new after an update** \u2014 the first time Obsidian starts after Bible Verse updates, a short pop-up shows what changed in the new version, with a link to ask questions or share ideas in Discussions. It appears once per update, never on a fresh install, and can be turned off with "Show what\'s new after updates" in settings. The "Show what\'s new" command opens it any time.\n- **A map of supported translations** \u2014 the README now has a chart of which translations Bible Verse can show, and a Request a translation button that opens a GitHub issue form.\n\n### Fixed\n\n- **Verse controls in pop-out windows** \u2014 hovering a verse in a note opened in a separate Obsidian window now reliably reveals the verse controls, including right after you edit the reference. Previously the reveal check ran on the main window and could miss.\n- Removed leftover support for multi-chapter spans (such as `John 3:16-4:20`), which Bible Verse already refuses, so a reference the plugin writes out can always be read back in. No change in behavior is expected.\n\n## [1.10.0] \u2014 2026-10-08\n\n### Changed\n\n- **A lone verse hides its verse number by default** \u2014 a reference that resolves to exactly one verse (`{John 3:16}`) no longer shows `16.`. Asking explicitly still wins: inline `v` / `no-v`, or `numbers: true` / `numbers: false` in a `bible` code block. Ranges, comma lists and whole chapters still follow the "Show verse numbers" setting. This applies everywhere a verse renders: Live Preview, Reading view, `bible` code blocks, comparison views, ESV, and baked text.\n- **Reading-view comparisons obey `v` / `no-v`** \u2014 inline comparisons such as `{John 3:16, KJV, WEB, v}` now honor the token in Reading view, matching Live Preview.\n\n## [1.8.1] \u2014 2026-08-12\n\n### Added\n\n- **Settings are searchable** \u2014 on Obsidian 1.13 and later the settings tab is built with the declarative settings API, so every option now turns up in Obsidian\'s settings search. The token forms are indexed as well: searching `para`, `eoc` or `KJV` finds the syntax reference. Older Obsidian versions are unaffected and keep the existing settings tab.\n\n### Changed\n\n- Setting labels, dropdown options, and the token-syntax table now live in one place shared by both settings paths, so the two can\'t drift apart.\n- Declared the JavaScript library level the code actually uses (ES2020) and moved DOM construction to Obsidian\'s `createEl` / `createSpan` helpers. This clears 32 warnings from Obsidian\'s plugin review scan; there is no change in behavior.\n\n### Known issues\n\n- On Obsidian 1.13+, turning off "show verse numbers" no longer greys out "new line per verse" immediately \u2014 the row updates the next time the settings tab is drawn. Obsidian\'s API for the instant update requires a `minAppVersion` of 1.13.0, which would drop support for older versions.\n\n## [1.8.0] \u2014 2026-08-05\n\n### Added\n\n- **Doubled braces are accepted** \u2014 `{{John 3:16}}` now renders as a single token in Live Preview, Reading view, and the baker. Previously only the inner `{\u2026}` matched, leaving a stray `{` and `}` bracketing the rendered verse. Unbalanced braces (`{{ref}` / `{ref}}`) are unchanged: the inner pair matches and the odd brace stays as text.\n\n### Changed\n\n- The `{ref}` token pattern lives in one place (`INLINE_TOKEN_SOURCE` in `parser.ts`) instead of being hand-copied into the Live Preview plugin, the Reading-view postprocessor, and the baker, so the three can no longer drift apart.\n- Autocomplete tracks the opening brace depth: accepting a suggestion inside `{{\u2026` closes with `}}` and moves the cursor past both, never past more closing braces than are actually present.\n\n## [1.6.5] \u2014 2026-07-04\n\n### Added\n\n- **Bake to a native, collapsible callout** \u2014 the new `native-callout` display style (token `native-callout` / `nco`) writes a verse permanently into your note as a real Obsidian callout (`> [!quote]+ [John 3:16 (KJV)](\u2026)`), so it inherits your theme, icon packs, and native fold behavior. Use `nco-` to start it collapsed, `nco+` to force expanded. The callout type (default `quote`) is configurable in settings.\n- **`bake` token** \u2014 `{ref, bake}` bakes a reference into a ` ```bible ` code block on render.\n\nBaking is one-way: once written, the text is ordinary Markdown and the plugin no longer tracks it. In the editor a "will bake" pill is shown; the bake happens when the note renders in Reading view.\n\n## [1.6.4] \u2014 2026-07-03\n\n### Added\n\n- **ESV (English Standard Version) inline text** \u2014 display ESV as text using your own free API key from [api.esv.org](https://api.esv.org). The required Crossway attribution is shown automatically; without a key, ESV falls back to a link.\n- **In-plugin feedback** \u2014 a "Send feedback" button in settings and a "Report a bug on GitHub" command.\n- **GitHub issue templates** \u2014 structured bug-report and feature-request forms.\n\n### Fixed\n\n- **`nl` now takes effect in the inline display style** \u2014 "new line per verse" was silently ignored for `inline`; each verse now breaks correctly (without reintroducing the Live Preview blank-line issue).\n- **ESV honors `nl` / `no-nl`** consistently with the HelloAO translations, and its poetry/paragraph breaks are normalized to match.\n- Removed a redundant inline `(ESV)` marker now that attribution is handled explicitly.\n\n## [1.6.3] \u2014 2026-06-08\n\n### Fixed\n\n- **Verse double-spacing in Live Preview** \u2014 Verses in `nl` mode were rendering with a blank line between each verse in Live Preview (edit mode) while appearing correctly in reading mode. Root cause: CodeMirror 6\'s editor inherits `white-space: pre-wrap` into rendered content, causing the whitespace text nodes that Obsidian\'s markdown renderer emits after each `<br>` to render as real line breaks. Fixed by explicitly setting `white-space: normal` on the verse body container.\n- **Inline style line breaks** \u2014 `{ref, inline}` displayed verses on separate lines instead of as continuous quoted text, in both reading mode and Live Preview. Root cause: `<br>` elements from the markdown renderer were left in place after paragraph unwrapping. Fixed by replacing `<br>` with a space in the inline rendering path.\n\n## [1.6.2] \u2014 2026-05-20\n\n### Added\n\n- Reading sections (`para` mode) \u2014 display a full chapter with paragraph groupings preserved, matching the structure of the original text\n- IntelliSense helper mode \u2014 after accepting a verse suggestion, a follow-up menu offers common modifiers (callout, sidebar, verse numbers, etc.)\n- Inline syntax examples and collapsible quick-reference in the settings tab\n\n### Fixed\n\n- KJV pilcrow (`\xB6`) character stripped before verse-number prepend to prevent broken line breaks\n- Paragraph spacing normalised across inline and block display styles\n- Verse number list markers escaped so `1.` is not misread as a markdown ordered list\n\n## [1.6.0] \u2014 2026-04-25\n\n### Added\n\n- Initial public release prepared for Obsidian community plugin submission\n- Inline `{ref}` syntax with support for translation override, style override, verse numbers, and new-line-per-verse flags\n- Display styles: callout, sidebar, blockquote, inline\n- Side-by-side translation comparison (`{ref, KJV, NIV}`)\n- Baked verse text via `Bake` and `Refresh` commands\n- Verse cache with optional persistence\n- Quick Insert command palette modal\n- Settings tab with per-option syntax examples\n';
 
 // src/whats-new-modal.ts
 var CHANGELOG_URL = "https://github.com/kilrkrow/obsidian-bible-verse/blob/main/CHANGELOG.md";
