@@ -202,8 +202,9 @@ export class VerseCache {
     let removed = 0;
     for (const path of plan) {
       if (this.disposed) break;
-      // Checked again now: the plan is a little old.
-      if (this.inUse(names.get(path) ?? "")) continue;
+      // The plan is a little old. Look at the file again: if another device
+      // rewrote it, or it vanished, leave it. Then, with nothing awaited in
+      // between, check the verse is still not in use and remove.
       if ((await this.fileTime(path)) !== planned.get(path)) continue;
       if (this.disposed || this.inUse(names.get(path) ?? "")) continue;
       try {

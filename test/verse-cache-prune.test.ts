@@ -234,6 +234,31 @@ describe("VerseCache.prune: never removes a verse in use", () => {
     expect(Object.keys(files)).toEqual(["bsb_john_3_16_sn_vn_np.json"]);
   });
 
+  it("keeps a file whose read starts after the sweep was planned", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const files: Record<string, VFile> = {
+      "bsb_john_3_16_sn_vn_np.json": { data: JSON.stringify(verse("John 3:16")), mtime: NOW - 300 * DAY },
+    };
+    let cacheRef: VerseCache | null = null;
+    let reading: Promise<CachedVerse | null> | null = null;
+    const v = vault(files, {
+      // The second stat is the final look before removal: a note opens right then.
+      onStat: (name, nth) => {
+        if (nth === 2) reading = cacheRef!.lookup("BSB", "John 3:16");
+      },
+    });
+    cacheRef = v.cache;
+    v.adapter.read.mockImplementation(async (p: string) => {
+      await gate;
+      return files[p.split("/").pop()!].data;
+    });
+    expect(await v.cache.prune()).toBe(0);
+    release();
+    expect((await reading)?.reference).toBe("John 3:16");
+    expect(Object.keys(files)).toEqual(["bsb_john_3_16_sn_vn_np.json"]);
+  });
+
   it("keeps a file whose verse is set() while the sweep is running", async () => {
     const files: Record<string, VFile> = { "bsb_genesis_1_1_sn_vn_np.json": f(300), "bsb_genesis_1_2_sn_vn_np.json": f(300) };
     let cacheRef: VerseCache | null = null;
@@ -252,6 +277,24 @@ describe("VerseCache.prune: never removes a verse in use", () => {
     expect(removed).toBe(1);
     expect(v.files["bsb_genesis_1_1_sn_vn_np.json"]).toBeDefined();
     expect(v.cache.get("BSB", "Genesis 1:1")?.text).toBe("fresh");
+  });
+
+  it("keeps a file whose verse is set() in the instant between the final look and the removal", async () => {
+    const files: Record<string, VFile> = { "bsb_genesis_1_1_sn_vn_np.json": f(300) };
+    let cacheRef: VerseCache | null = null;
+    const v = vault(files, {
+      // The second stat of the file is the final look before removal.
+      onStat: async (name, nth) => {
+        if (name === "bsb_genesis_1_1_sn_vn_np.json" && nth === 2) await cacheRef!.set(verse("Genesis 1:1", "fresh"));
+      },
+    });
+    cacheRef = v.cache;
+    v.adapter.write.mockImplementation(async (p: string, data: string) => {
+      v.files[p.split("/").pop()!] = { data, mtime: NOW - 300 * DAY };
+    });
+    expect(await v.cache.prune()).toBe(0);
+    expect(v.adapter.remove).not.toHaveBeenCalled();
+    expect(v.files["bsb_genesis_1_1_sn_vn_np.json"]).toBeDefined();
   });
 
   it("does not remove a file that was rewritten after it was planned", async () => {
@@ -384,10 +427,18 @@ describe("VerseCache.prune: concurrency and lifecycle", () => {
   });
 
   it("clear waits for a sweep in progress, so it never trips over a vanished file", async () => {
-    const { files, cache } = vault({ "a.json": f(300), "b.json": f(300), "c.json": f(1) });
+    const { adapter, files, cache } = vault({ "a.json": f(300), "b.json": f(300), "c.json": f(1) });
+    const removesSeenByEachListing: number[] = [];
+    const realList = adapter.list.getMockImplementation()!;
+    adapter.list.mockImplementation(async (p: string) => {
+      removesSeenByEachListing.push(adapter.remove.mock.calls.length);
+      return realList(p);
+    });
     const pruning = cache.prune();
     await cache.clear();
     await pruning;
+    // clear() listed the folder only after the sweep had finished removing.
+    expect(removesSeenByEachListing).toEqual([0, 2]);
     expect(Object.keys(files)).toEqual([]);
   });
 
@@ -400,8 +451,16 @@ describe("VerseCache.prune: concurrency and lifecycle", () => {
       },
     });
     cacheRef = v.cache;
-    expect(await v.cache.prune()).toBeLessThanOrEqual(1);
-    expect(Object.keys(v.files).length).toBeGreaterThanOrEqual(2);
+    let statsAtDispose = -1;
+    const realOnRemove = v.adapter.remove.getMockImplementation()!;
+    v.adapter.remove.mockImplementation(async (p: string) => {
+      statsAtDispose = v.adapter.stat.mock.calls.length;
+      return realOnRemove(p);
+    });
+    expect(await v.cache.prune()).toBe(1);
+    expect(Object.keys(v.files).sort()).toEqual(["b.json", "c.json"]);
+    // Nothing more was even looked at after the dispose.
+    expect(v.adapter.stat.mock.calls.length).toBe(statsAtDispose);
     // And a disposed cache sweeps nothing at all.
     const before = v.adapter.remove.mock.calls.length;
     expect(await v.cache.prune()).toBe(0);

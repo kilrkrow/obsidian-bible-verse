@@ -140,6 +140,12 @@ describe("planPrune: bad clocks and bad times", () => {
     expect(planPrune(files, Number.NaN, DEFAULT_PRUNE_POLICY, none)).toEqual([]);
   });
 
+  it("plans nothing under an implausible clock even when the files look older still", () => {
+    const files = [{ path: `${DIR}/a.json`, mtime: Date.UTC(2000, 0, 1) }];
+    expect(planPrune(files, Date.UTC(2001, 0, 1), DEFAULT_PRUNE_POLICY, none)).toEqual([]);
+    expect(planPrune(files, Date.UTC(2026, 0, 1), DEFAULT_PRUNE_POLICY, none)).toEqual([`${DIR}/a.json`]);
+  });
+
   it("never removes a file with a zero, negative or non-finite time", () => {
     const bad = [0, -1, -86_400_000, Number.NaN, Infinity, -Infinity].map((mtime, i) => ({ path: `${DIR}/bad${i}.json`, mtime }));
     expect(planPrune(bad, NOW, DEFAULT_PRUNE_POLICY, none)).toEqual([]);
