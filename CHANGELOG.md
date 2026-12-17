@@ -2,11 +2,11 @@
 
 All notable changes to Bible Verse are documented here.
 
-## [Unreleased]
+## [1.13.1] — 2026-12-16
 
 ### Changed
 
-- The dotted underline on Strong's words and on the alternative words in the Strong's pop-up looks almost the same as before, with only a slight change.
+- **Strong's underlines sit a touch lower** — the faint dotted line under Strong's words, and under the alternative words in the Strong's pop-up, is drawn a little differently and sits slightly lower. It still turns to the accent color on hover. Nothing else changes.
 
 ## [1.13.0] — 2026-11-17
 

@@ -1,6 +1,6 @@
 {
   "name": "obsidian-bible-verse",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "description": "Bible verse lookup and display plugin for Obsidian",
   "main": "main.js",
   "scripts": {
@@ -8,7 +8,8 @@
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:capture": "node test/fixtures/capture.mjs"
+    "test:capture": "node test/fixtures/capture.mjs",
+    "version": "node version-bump.mjs"
   },
   "keywords": [
     "obsidian",

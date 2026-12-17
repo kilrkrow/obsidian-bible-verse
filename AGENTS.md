@@ -26,3 +26,27 @@ shows nothing, so the changelog has to be kept up to date.
 
 - `npm test` and `npm run build` must pass.
 - Commit the rebuilt `main.js` along with the source changes.
+
+## Releasing
+
+A release is done only when Obsidian can see it: `manifest.json` on `main`
+names the version, and a published GitHub release has a tag that is exactly
+that version (`1.13.1`, never `v1.13.1`) with `main.js`, `manifest.json` and
+`styles.css` attached. A version bump merged to `main` with no release is not
+"release ready", it is a half-finished release, so do both in the same sitting.
+
+1. On a branch, run `npm version patch` (or `minor` / `major`). This bumps
+   `package.json`, `package-lock.json`, `manifest.json` and `versions.json`
+   together and renames `## [Unreleased]` in `CHANGELOG.md` to the new version
+   and today's date (`version-bump.mjs`). It makes no commit and no tag
+   (`.npmrc`). Never edit the version in one file by hand.
+2. Update `## What's new in x.y` in `README.md`, run `npm test` and
+   `npm run build`, and commit everything with the rebuilt `main.js`.
+3. Open the pull request and merge it into `main`.
+4. Publish the release on `main`, named and tagged with the manifest version:
+   `gh api repos/kilrkrow/obsidian-bible-verse/releases -f tag_name=1.13.1 -f target_commitish=main -f name=1.13.1 -f body="…"`.
+   Do not attach files. `release.yml` checks the tag matches `manifest.json`,
+   builds, attests and uploads the three assets.
+5. Check it: the Release run succeeded, the release is published (not a
+   draft) with all three assets, and the Listing check run that follows it
+   passed.
