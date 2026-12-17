@@ -1,20 +1,47 @@
 name: Release
 
-# Attaches an attested, CI-built plugin bundle to a GitHub release.
+# Builds the plugin in CI, attests its provenance, and publishes the GitHub
+# release Obsidian downloads from, with main.js, manifest.json and styles.css
+# attached. Obsidian reads manifest.json on main, then fetches the release whose
+# tag is exactly that version, so the tag must be the bare version (1.13.1, not
+# v1.13.1) and the release must be published, not a draft.
 #
-# Release from the GitHub website: bump manifest.json (commit to main), then
-# Releases -> "Draft a new release" -> create a new tag matching the version
-# (e.g. 1.6.6), target main, and Publish. You do NOT need to attach any files —
-# this workflow builds them in CI, attests their provenance, and uploads them.
-# Because provenance is tied to the workflow's OIDC identity, the artifacts must
-# be built here (not locally) for `gh attestation verify` to succeed.
+# First bump the version on a branch with `npm version patch|minor|major` and
+# merge it into main (see "Releasing" in AGENTS.md). Then any one of these
+# finishes the release:
+#
+#   1. Actions -> Release -> Run workflow (on main). Publishes the version that
+#      manifest.json on main names. Nothing to type.
+#   2. Push a bare version tag on main:  git tag 1.13.1 origin/main && git push origin 1.13.1
+#   3. Releases -> Draft a new release -> new tag 1.13.1, target main, Publish.
+#      Do not attach files; this workflow builds and uploads them.
+#
+# Every path checks, before anything is published, that the tag is a bare
+# x.y.z, equals manifest.json's version, is listed in versions.json, has its own
+# section in CHANGELOG.md, and is a commit on main. Run 1 and 2 refuse a version
+# that is already released. A release made here uses the workflow's own token,
+# which by GitHub's design starts no further workflow runs, so 1 and 2 never set
+# off path 3 as well. Path 3 also pushes a tag, which starts this workflow a
+# second time; that run sees the release already exists and does nothing.
+#
+# Provenance is tied to this workflow's OIDC identity, so the assets must be
+# built here (not locally) for `gh attestation verify` to succeed.
 
 on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
   release:
     types: [published]
 
+# One release at a time, never cancelled halfway through an upload.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
-  contents: write        # upload release assets
+  contents: write        # create the release and upload its assets
   id-token: write        # OIDC token for provenance
   attestations: write    # write the attestation
 
@@ -22,42 +49,131 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout the released tag
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          # Dispatch: main. Tag push: the tag. Published release: its tag.
+          ref: ${{ github.event.release.tag_name || github.ref }}
+          fetch-depth: 0
+
+      - name: Check the version and decide what to do
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          MANIFEST_VERSION="$(jq -r .version manifest.json)"
+          case "$EVENT" in
+            workflow_dispatch)
+              [ "$GITHUB_REF" = "refs/heads/main" ] || fail "Run this workflow on main, not $GITHUB_REF_NAME."
+              TAG="$MANIFEST_VERSION" ;;
+            push)    TAG="$GITHUB_REF_NAME" ;;
+            release) TAG="$RELEASE_TAG" ;;
+            *)       fail "Unexpected event $EVENT." ;;
+          esac
+          SHA="$(git rev-parse HEAD)"
+          echo "event=$EVENT tag=$TAG manifest=$MANIFEST_VERSION commit=$SHA"
+
+          [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || fail "Tag '$TAG' is not a bare x.y.z version. Obsidian needs the tag to equal manifest.json's version exactly, with no 'v'."
+          [ "$MANIFEST_VERSION" = "$TAG" ] \
+            || fail "manifest.json says $MANIFEST_VERSION but the tag is $TAG. Bump with 'npm version' and merge to main first."
+          jq -e --arg v "$TAG" 'has($v)' versions.json > /dev/null \
+            || fail "versions.json has no entry for $TAG. Bump with 'npm version', which adds it."
+          grep -qE "^## \[$(printf '%s' "$TAG" | sed 's/\./\\./g')\] " CHANGELOG.md \
+            || fail "CHANGELOG.md has no '## [$TAG]' section, so the What's new pop-up would show nothing."
+          git merge-base --is-ancestor "$SHA" origin/main \
+            || fail "Commit $SHA is not on main. Release only from main."
+
+          if [ "$EVENT" = "release" ]; then
+            ACTION=upload
+          elif gh release view "$TAG" --json isDraft > /dev/null 2>&1; then
+            if [ "$EVENT" = "push" ]; then
+              # Publishing a release on the website also pushes its tag; the
+              # release-event run handles the assets.
+              echo "Release $TAG already exists; nothing to do for the tag push."
+              ACTION=skip
+            else
+              fail "Release $TAG already exists. Bump to a new version to release again."
+            fi
+          else
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+              TAG_SHA="$(git rev-parse "refs/tags/$TAG^{commit}")"
+              [ "$TAG_SHA" = "$SHA" ] || fail "Tag $TAG already points at $TAG_SHA, not $SHA. Delete the stray tag or bump the version."
+            fi
+            ACTION=create
+          fi
+
+          echo "Action: $ACTION"
+          {
+            echo "tag=$TAG"
+            echo "sha=$SHA"
+            echo "action=$ACTION"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Node
+        if: steps.plan.outputs.action != 'skip'
         uses: actions/setup-node@v4
         with:
           node-version: "20"
           cache: "npm"
 
       - name: Install dependencies
+        if: steps.plan.outputs.action != 'skip'
         run: npm ci
 
-      - name: Verify manifest.json version matches the release tag
-        run: |
-          MANIFEST_VERSION="$(node -p "require('./manifest.json').version")"
-          TAG="${{ github.event.release.tag_name }}"
-          if [ "$MANIFEST_VERSION" != "$TAG" ]; then
-            echo "::error::manifest.json version ($MANIFEST_VERSION) does not match release tag ($TAG)"
-            exit 1
-          fi
-
       - name: Build
+        if: steps.plan.outputs.action != 'skip'
         run: npm run build
 
       - name: Attest build provenance
+        if: steps.plan.outputs.action != 'skip'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             main.js
             styles.css
 
-      - name: Upload assets to the release
+      - name: Write release notes from CHANGELOG.md
+        if: steps.plan.outputs.action == 'create'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: node .github/scripts/release-notes.mjs "$TAG" > release-notes.md
+
+      - name: Publish the release with its assets
+        if: steps.plan.outputs.action == 'create'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          SHA: ${{ steps.plan.outputs.sha }}
         run: >
-          gh release upload "${{ github.event.release.tag_name }}"
-          main.js manifest.json styles.css --clobber
+          gh release create "$TAG" main.js manifest.json styles.css
+          --title "$TAG" --notes-file release-notes.md --target "$SHA" --latest
+
+      - name: Upload assets to the published release
+        if: steps.plan.outputs.action == 'upload'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: gh release upload "$TAG" main.js manifest.json styles.css --clobber
+
+      - name: Check what Obsidian will see
+        if: steps.plan.outputs.action != 'skip'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          INFO="$(gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets)"
+          echo "$INFO" | jq .
+          [ "$(echo "$INFO" | jq -r .tagName)" = "$TAG" ] || { echo "::error::release tag mismatch"; exit 1; }
+          [ "$(echo "$INFO" | jq -r .isDraft)" = "false" ] || { echo "::error::Release $TAG is still a draft; Obsidian cannot see it."; exit 1; }
+          for WANT in main.js manifest.json styles.css; do
+            echo "$INFO" | jq -e --arg n "$WANT" '[.assets[].name] | index($n)' > /dev/null \
+              || { echo "::error::Release $TAG is missing $WANT."; exit 1; }
+          done
+          echo "Release $TAG is published with main.js, manifest.json and styles.css." >> "$GITHUB_STEP_SUMMARY"
