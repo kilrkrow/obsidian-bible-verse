@@ -104,7 +104,8 @@ function delimiters(src: string, re: RegExp, spans: [number, number][], from = 0
   g.lastIndex = from;
   for (let m = g.exec(src); m && m.index < to; m = g.exec(src)) {
     const at = m.index;
-    if (!spans.some(([a, b]) => at < b && at + m![0].length > a)) out.push(at);
+    const len = m[0].length;
+    if (!spans.some(([a, b]) => at < b && at + len > a)) out.push(at);
   }
   return out;
 }

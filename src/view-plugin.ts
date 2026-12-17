@@ -33,7 +33,6 @@ import { makeLinkOnlyVerse, sameCachedVerses } from "./comparison";
 import { formatInsertLine, strongsActive } from "./strongs";
 import { releaseStrongsPopover, StrongsWriter } from "./strongs-dom";
 import {
-  bakeResult,
   BAKE_FAILED_NOTICE,
   BAKE_STALE_NOTICE,
   COMPARISON_BAKE_NOTICE,

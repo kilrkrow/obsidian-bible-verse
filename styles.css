@@ -30,15 +30,12 @@
 
 .bible-verse-ref {
   color: var(--text-accent);
-  text-decoration-line: none;
+  text-decoration: none;
   font-weight: 600;
 }
 
 .bible-verse-ref:hover {
-  text-decoration-line: underline;
-  text-decoration-style: solid;
-  text-decoration-color: currentcolor;
-  text-decoration-thickness: auto;
+  text-decoration: underline;
 }
 
 .bible-verse-copyright {
@@ -239,14 +236,11 @@
 
 .bible-verse-comparison-trans a {
   color: var(--interactive-accent);
-  text-decoration-line: none;
+  text-decoration: none;
 }
 
 .bible-verse-comparison-trans a:hover {
-  text-decoration-line: underline;
-  text-decoration-style: solid;
-  text-decoration-color: currentcolor;
-  text-decoration-thickness: auto;
+  text-decoration: underline;
 }
 
 .bible-verse-comparison-col .bible-verse-text {
@@ -430,7 +424,7 @@
   font-weight: 500;
   line-height: 1.6;
   cursor: pointer;
-  text-decoration-line: none;
+  text-decoration: none;
   color: var(--interactive-accent);
   background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--interactive-accent) 30%, transparent);
@@ -440,7 +434,7 @@
 .bible-verse-pill:hover {
   background: color-mix(in srgb, var(--interactive-accent) 22%, transparent);
   border-color: var(--interactive-accent);
-  text-decoration-line: none;
+  text-decoration: none;
 }
 
 /* ── Verse shift controls (#49) ─────────────────────────────────────────── */
@@ -624,16 +618,13 @@
 
 /* A tagged word: a quiet dotted underline, so the verse still reads as text. */
 .bible-verse-strongs-word {
-  text-decoration-line: underline;
-  text-decoration-style: dotted;
-  text-decoration-color: var(--text-faint);
-  text-decoration-thickness: auto;
-  text-underline-offset: 0.2em;
+  border-bottom: 1px dotted var(--text-faint);
+  padding-bottom: 0.1em;
   cursor: pointer;
 }
 
 .bible-verse-strongs-word:hover {
-  text-decoration-color: var(--interactive-accent);
+  border-bottom-color: var(--interactive-accent);
   color: var(--text-accent);
 }
 
@@ -641,7 +632,7 @@
    a gloss on the text rather than the text itself. */
 .bible-verse-strongs-word.is-meaning {
   color: var(--text-accent);
-  text-decoration-style: solid;
+  border-bottom-style: solid;
 }
 
 .bible-verse-strongs-word.is-meaning::before {
@@ -657,7 +648,7 @@
 .bible-verse-strongs-word.is-transliterated {
   font-style: italic;
   color: var(--text-accent);
-  text-decoration-style: solid;
+  border-bottom-style: solid;
 }
 
 .bible-verse-strongs-popover {
@@ -692,14 +683,13 @@
 .bible-verse-strongs-number-link,
 .bible-verse-strongs-number-link:visited {
   color: var(--link-color);
-  text-decoration-line: var(--link-decoration);
-  text-decoration-thickness: var(--link-decoration-thickness);
+  text-decoration: var(--link-decoration);
   cursor: var(--cursor-link);
 }
 
 .bible-verse-strongs-number-link:hover {
   color: var(--link-color-hover);
-  text-decoration-line: var(--link-decoration-hover);
+  text-decoration: var(--link-decoration-hover);
 }
 
 .bible-verse-strongs-translit {
@@ -760,25 +750,20 @@
 /* With word picks on: each alternative in a meaning is a pick of its own. */
 .bible-verse-strongs-alt {
   border-radius: var(--radius-s);
-  text-decoration-line: underline;
-  text-decoration-style: dotted;
-  text-decoration-color: var(--text-faint);
-  text-decoration-thickness: auto;
-  text-underline-offset: 0.2em;
+  border-bottom: 1px dotted var(--text-faint);
+  padding-bottom: 0.1em;
 }
 
 .bible-verse-strongs-alt:hover {
   color: var(--text-accent);
-  text-decoration-color: var(--interactive-accent);
+  border-bottom-color: var(--interactive-accent);
 }
 
 .bible-verse-strongs-alt.is-selected {
   padding: 0 0.2em;
   background: color-mix(in srgb, var(--interactive-accent) 20%, transparent);
   color: var(--text-normal);
-  text-decoration-line: none;
-  text-decoration-style: solid;
-  text-decoration-color: currentcolor;
+  border-bottom: none;
 }
 
 .bible-verse-strongs-meaning.has-selected-word {
@@ -865,10 +850,7 @@
 
 .bible-verse-comparison-link a.bible-verse-ref {
   font-weight: 500;
-  text-decoration-line: underline;
-  text-decoration-style: solid;
-  text-decoration-color: currentcolor;
-  text-decoration-thickness: auto;
+  text-decoration: underline;
 }
 
 /* Explicit one-passage bake (#84): same chrome and reserved reveal space as

@@ -81,7 +81,7 @@ export const DEFAULT_SETTINGS: BibleVerseSettings = {
  */
 export function settingsFromSaved(saved: unknown): BibleVerseSettings {
   const data = saved !== null && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-  const settings = Object.assign({}, DEFAULT_SETTINGS, data) as BibleVerseSettings;
+  const settings = Object.assign({}, DEFAULT_SETTINGS, data);
   if (!isStrongsLinkTarget(settings.strongsLinkTarget)) {
     settings.strongsLinkTarget = DEFAULT_SETTINGS.strongsLinkTarget;
   }
