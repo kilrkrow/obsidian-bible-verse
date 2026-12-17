@@ -1,0 +1,268 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > bake-pending placeholder (bake token) 1`] = `
+"<span class="bible-verse-livepreview">
+  <span class="bible-verse-pill bible-verse-bake-pending">
+    <span class="bible-verse-icon" data-icon="save"/>
+    <span>
+      "John 3:16 — will bake"
+    </span>
+  </span>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > cached single verse with controls 1`] = `
+"<span class="bible-verse-livepreview">
+  <div class="bible-verse bible-verse-callout">
+    <div class="bible-verse-header">
+      <span class="bible-verse-icon" data-icon="book-open"/>
+      <span class="bible-verse-shift-zone">
+        <a class="bible-verse-ref" target="_blank" rel="noopener">
+          "John 3:16 (KJV)"
+        </a>
+        <span class="bible-verse-shift">
+          <button class="bible-verse-shift-btn" type="button" data-delta="-1" aria-label="Shrink passage (Alt-click to move the start verse)" title="Shrink passage — Alt-click to move the start verse">
+            "−"
+          </button>
+          <button class="bible-verse-shift-btn" type="button" data-delta="1" aria-label="Extend passage (Alt-click to move the start verse)" title="Extend passage — Alt-click to move the start verse">
+            "+"
+          </button>
+          <button class="bible-verse-toggle-btn" type="button" data-flag="showVerseNumbers" data-icon="list-ordered" data-name="Verse numbers" aria-label="Verse numbers: off (from settings)" title="Verse numbers: off (from settings)" aria-pressed="false"/>
+          <button class="bible-verse-toggle-btn" type="button" data-flag="verseNewLine" data-icon="wrap-text" data-name="Line breaks" aria-label="Line breaks: off (from settings)" title="Line breaks: off (from settings)" aria-pressed="false"/>
+          <button class="bible-verse-toggle-btn" type="button" data-flag="paragraphBreaks" data-icon="pilcrow" data-name="Paragraph breaks" aria-label="Paragraph breaks: off (from settings)" title="Paragraph breaks: off (from settings)" aria-pressed="false"/>
+          <button class="bible-verse-strongs-btn" type="button" data-icon="languages" aria-label="Strong's: off" title="Strong's: off" aria-pressed="false"/>
+          <button class="bible-verse-bake-btn" type="button" aria-label="Bake passage into the note" title="Bake passage into the note" data-icon="lock-keyhole"/>
+        </span>
+      </span>
+    </div>
+    <div class="bible-verse-body">
+      <div>
+        "text of John 3:16 (KJV)"
+      </div>
+    </div>
+  </div>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > cached single verse, range with pinned flags 1`] = `
+"<span class="bible-verse-livepreview">
+  <div class="bible-verse bible-verse-callout">
+    <div class="bible-verse-header">
+      <span class="bible-verse-icon" data-icon="book-open"/>
+      <span class="bible-verse-shift-zone">
+        <a class="bible-verse-ref" target="_blank" rel="noopener">
+          "John 3:16-17 (KJV)"
+        </a>
+        <span class="bible-verse-shift">
+          <button class="bible-verse-shift-btn" type="button" data-delta="-1" aria-label="Shrink passage (Alt-click to move the start verse)" title="Shrink passage — Alt-click to move the start verse">
+            "−"
+          </button>
+          <button class="bible-verse-shift-btn" type="button" data-delta="1" aria-label="Extend passage (Alt-click to move the start verse)" title="Extend passage — Alt-click to move the start verse">
+            "+"
+          </button>
+          <button class="bible-verse-toggle-btn is-on is-pinned" type="button" data-flag="showVerseNumbers" data-icon="list-ordered" data-name="Verse numbers" aria-label="Verse numbers: on (set here)" title="Verse numbers: on (set here)" aria-pressed="true"/>
+          <button class="bible-verse-toggle-btn is-on is-pinned" type="button" data-flag="verseNewLine" data-icon="wrap-text" data-name="Line breaks" aria-label="Line breaks: on (set here)" title="Line breaks: on (set here)" aria-pressed="true"/>
+          <button class="bible-verse-toggle-btn" type="button" data-flag="paragraphBreaks" data-icon="pilcrow" data-name="Paragraph breaks" aria-label="Paragraph breaks: off (from settings)" title="Paragraph breaks: off (from settings)" aria-pressed="false"/>
+          <button class="bible-verse-strongs-btn" type="button" data-icon="languages" aria-label="Strong's: off" title="Strong's: off" aria-pressed="false"/>
+          <button class="bible-verse-bake-btn" type="button" aria-label="Bake passage into the note" title="Bake passage into the note" data-icon="lock-keyhole"/>
+        </span>
+      </span>
+    </div>
+    <div class="bible-verse-body">
+      <div>
+        "text of John 3:16-17 (KJV)"
+      </div>
+    </div>
+  </div>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > comparison fetched on demand (pill, then fetch-and-update) 1`] = `
+"<span class="bible-verse-livepreview">
+  <div class="bible-verse-comparison">
+    <span class="bible-verse-shift-zone">
+      <div class="bible-verse-comparison-header">
+        "John 3:16"
+      </div>
+      <span class="bible-verse-shift">
+        <button class="bible-verse-shift-btn" type="button" data-delta="-1" aria-label="Shrink passage (Alt-click to move the start verse)" title="Shrink passage — Alt-click to move the start verse">
+          "−"
+        </button>
+        <button class="bible-verse-shift-btn" type="button" data-delta="1" aria-label="Extend passage (Alt-click to move the start verse)" title="Extend passage — Alt-click to move the start verse">
+          "+"
+        </button>
+        <button class="bible-verse-toggle-btn" type="button" data-flag="showVerseNumbers" data-icon="list-ordered" data-name="Verse numbers" aria-label="Verse numbers: off (from settings)" title="Verse numbers: off (from settings)" aria-pressed="false"/>
+        <button class="bible-verse-toggle-btn" type="button" data-flag="verseNewLine" data-icon="wrap-text" data-name="Line breaks" aria-label="Line breaks: off (from settings)" title="Line breaks: off (from settings)" aria-pressed="false"/>
+        <button class="bible-verse-toggle-btn" type="button" data-flag="paragraphBreaks" data-icon="pilcrow" data-name="Paragraph breaks" aria-label="Paragraph breaks: off (from settings)" title="Paragraph breaks: off (from settings)" aria-pressed="false"/>
+        <button class="bible-verse-bake-btn" type="button" aria-label="Bake: unavailable for comparison passages" title="Bake: unavailable for comparison passages" data-icon="lock-keyhole"/>
+      </span>
+    </span>
+    <div class="bible-verse-comparison-grid">
+      <div class="bible-verse-comparison-col">
+        <div class="bible-verse-comparison-trans">
+          <a target="_blank" rel="noopener">
+            "KJV"
+          </a>
+        </div>
+        <div class="bible-verse-text">
+          <div>
+            "text of John 3:16 (KJV)"
+          </div>
+        </div>
+      </div>
+      <div class="bible-verse-comparison-col">
+        <div class="bible-verse-comparison-trans">
+          <a target="_blank" rel="noopener">
+            "WEB"
+          </a>
+        </div>
+        <div class="bible-verse-text">
+          <div>
+            "text of John 3:16 (WEB)"
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > comparison from cached verses 1`] = `
+"<span class="bible-verse-livepreview">
+  <div class="bible-verse-comparison">
+    <span class="bible-verse-shift-zone">
+      <div class="bible-verse-comparison-header">
+        "John 3:16"
+      </div>
+      <span class="bible-verse-shift">
+        <button class="bible-verse-shift-btn" type="button" data-delta="-1" aria-label="Shrink passage (Alt-click to move the start verse)" title="Shrink passage — Alt-click to move the start verse">
+          "−"
+        </button>
+        <button class="bible-verse-shift-btn" type="button" data-delta="1" aria-label="Extend passage (Alt-click to move the start verse)" title="Extend passage — Alt-click to move the start verse">
+          "+"
+        </button>
+        <button class="bible-verse-toggle-btn" type="button" data-flag="showVerseNumbers" data-icon="list-ordered" data-name="Verse numbers" aria-label="Verse numbers: off (from settings)" title="Verse numbers: off (from settings)" aria-pressed="false"/>
+        <button class="bible-verse-toggle-btn" type="button" data-flag="verseNewLine" data-icon="wrap-text" data-name="Line breaks" aria-label="Line breaks: off (from settings)" title="Line breaks: off (from settings)" aria-pressed="false"/>
+        <button class="bible-verse-toggle-btn" type="button" data-flag="paragraphBreaks" data-icon="pilcrow" data-name="Paragraph breaks" aria-label="Paragraph breaks: off (from settings)" title="Paragraph breaks: off (from settings)" aria-pressed="false"/>
+        <button class="bible-verse-bake-btn" type="button" aria-label="Bake: unavailable for comparison passages" title="Bake: unavailable for comparison passages" data-icon="lock-keyhole"/>
+      </span>
+    </span>
+    <div class="bible-verse-comparison-grid">
+      <div class="bible-verse-comparison-col">
+        <div class="bible-verse-comparison-trans">
+          <a target="_blank" rel="noopener">
+            "KJV"
+          </a>
+        </div>
+        <div class="bible-verse-text">
+          <div>
+            "text of John 3:16 (KJV)"
+          </div>
+        </div>
+      </div>
+      <div class="bible-verse-comparison-col">
+        <div class="bible-verse-comparison-trans">
+          <a target="_blank" rel="noopener">
+            "WEB"
+          </a>
+        </div>
+        <div class="bible-verse-text">
+          <div>
+            "text of John 3:16 (WEB)"
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > failed fetch keeps the controls beside the error 1`] = `
+"<span class="bible-verse-livepreview">
+  <div class="bible-verse bible-verse-error">
+    "Bible Verse: Could not load John 3:16."
+  </div>
+  <span class="bible-verse-shift-zone">
+    <span class="bible-verse-shift">
+      <button class="bible-verse-shift-btn" type="button" data-delta="-1" aria-label="Shrink passage (Alt-click to move the start verse)" title="Shrink passage — Alt-click to move the start verse">
+        "−"
+      </button>
+      <button class="bible-verse-shift-btn" type="button" data-delta="1" aria-label="Extend passage (Alt-click to move the start verse)" title="Extend passage — Alt-click to move the start verse">
+        "+"
+      </button>
+      <button class="bible-verse-toggle-btn" type="button" data-flag="showVerseNumbers" data-icon="list-ordered" data-name="Verse numbers" aria-label="Verse numbers: off (from settings)" title="Verse numbers: off (from settings)" aria-pressed="false"/>
+      <button class="bible-verse-toggle-btn" type="button" data-flag="verseNewLine" data-icon="wrap-text" data-name="Line breaks" aria-label="Line breaks: off (from settings)" title="Line breaks: off (from settings)" aria-pressed="false"/>
+      <button class="bible-verse-toggle-btn" type="button" data-flag="paragraphBreaks" data-icon="pilcrow" data-name="Paragraph breaks" aria-label="Paragraph breaks: off (from settings)" title="Paragraph breaks: off (from settings)" aria-pressed="false"/>
+      <button class="bible-verse-strongs-btn" type="button" data-icon="languages" aria-label="Strong's: off" title="Strong's: off" aria-pressed="false"/>
+      <button class="bible-verse-bake-btn" type="button" aria-label="Bake passage into the note" title="Bake passage into the note" data-icon="lock-keyhole"/>
+    </span>
+  </span>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > link-only pill with controls 1`] = `
+"<span class="bible-verse-livepreview">
+  <span class="bible-verse-shift-zone">
+    <a class="bible-verse-pill" href="https://example.org/passage" target="_blank" rel="noopener">
+      <span class="bible-verse-icon" data-icon="book-open"/>
+      <span>
+        " John 3:16 (NIV)"
+      </span>
+    </a>
+    <span class="bible-verse-shift">
+      <button class="bible-verse-shift-btn" type="button" data-delta="-1" aria-label="Shrink passage (Alt-click to move the start verse)" title="Shrink passage — Alt-click to move the start verse">
+        "−"
+      </button>
+      <button class="bible-verse-shift-btn" type="button" data-delta="1" aria-label="Extend passage (Alt-click to move the start verse)" title="Extend passage — Alt-click to move the start verse">
+        "+"
+      </button>
+      <button class="bible-verse-toggle-btn" type="button" data-flag="showVerseNumbers" data-icon="list-ordered" data-name="Verse numbers" aria-label="Verse numbers: off (from settings)" title="Verse numbers: off (from settings)" aria-pressed="false"/>
+      <button class="bible-verse-toggle-btn" type="button" data-flag="verseNewLine" data-icon="wrap-text" data-name="Line breaks" aria-label="Line breaks: off (from settings)" title="Line breaks: off (from settings)" aria-pressed="false"/>
+      <button class="bible-verse-toggle-btn" type="button" data-flag="paragraphBreaks" data-icon="pilcrow" data-name="Paragraph breaks" aria-label="Paragraph breaks: off (from settings)" title="Paragraph breaks: off (from settings)" aria-pressed="false"/>
+      <button class="bible-verse-strongs-btn" type="button" data-icon="languages" aria-label="Strong's: off" title="Strong's: off" aria-pressed="false"/>
+      <button class="bible-verse-bake-btn" type="button" aria-label="Bake passage into the note" title="Bake passage into the note" data-icon="lock-keyhole"/>
+    </span>
+  </span>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > refused reference shows the rejection widget 1`] = `
+"<span class="bible-verse-livepreview">
+  <div class="bible-verse bible-verse-error">
+    "Bible Verse: Multi-chapter references aren't supported: \\"John 3:16-5:2\\". Reference one chapter at a time."
+  </div>
+</span>"
+`;
+
+exports[`Live Preview widget DOM, per toDOM path (#59) > uncached single verse (pill, then fetch-and-update) 1`] = `
+"<span class="bible-verse-livepreview">
+  <div class="bible-verse bible-verse-callout">
+    <div class="bible-verse-header">
+      <span class="bible-verse-icon" data-icon="book-open"/>
+      <span class="bible-verse-shift-zone">
+        <a class="bible-verse-ref" target="_blank" rel="noopener">
+          "John 3:16 (KJV)"
+        </a>
+        <span class="bible-verse-shift">
+          <button class="bible-verse-shift-btn" type="button" data-delta="-1" aria-label="Shrink passage (Alt-click to move the start verse)" title="Shrink passage — Alt-click to move the start verse">
+            "−"
+          </button>
+          <button class="bible-verse-shift-btn" type="button" data-delta="1" aria-label="Extend passage (Alt-click to move the start verse)" title="Extend passage — Alt-click to move the start verse">
+            "+"
+          </button>
+          <button class="bible-verse-toggle-btn" type="button" data-flag="showVerseNumbers" data-icon="list-ordered" data-name="Verse numbers" aria-label="Verse numbers: off (from settings)" title="Verse numbers: off (from settings)" aria-pressed="false"/>
+          <button class="bible-verse-toggle-btn" type="button" data-flag="verseNewLine" data-icon="wrap-text" data-name="Line breaks" aria-label="Line breaks: off (from settings)" title="Line breaks: off (from settings)" aria-pressed="false"/>
+          <button class="bible-verse-toggle-btn" type="button" data-flag="paragraphBreaks" data-icon="pilcrow" data-name="Paragraph breaks" aria-label="Paragraph breaks: off (from settings)" title="Paragraph breaks: off (from settings)" aria-pressed="false"/>
+          <button class="bible-verse-strongs-btn" type="button" data-icon="languages" aria-label="Strong's: off" title="Strong's: off" aria-pressed="false"/>
+          <button class="bible-verse-bake-btn" type="button" aria-label="Bake passage into the note" title="Bake passage into the note" data-icon="lock-keyhole"/>
+        </span>
+      </span>
+    </div>
+    <div class="bible-verse-body">
+      <div>
+        "text of John 3:16 (KJV)"
+      </div>
+    </div>
+  </div>
+</span>"
+`;
