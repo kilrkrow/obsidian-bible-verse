@@ -25,32 +25,17 @@ Type a reference such as `{John 3:16}` in any note and Bible Verse shows the ver
 - **What's new pop-up** once after each update, which you can turn off.
 - **Searchable settings** on Obsidian 1.13 and later. Works on desktop and mobile.
 
-## What's new in 1.12
+## What's new in 1.13
 
-### 1.12.4
+### 1.13.1
 
-- **The Strong's number is a link.** In the pop-up, the number (such as G4678) opens a concordance of every verse that uses it. **Strong's number link** in settings chooses Bible Hub (the default), STEPBible or Blue Letter Bible.
-- **Comparisons can include a link-only translation.** `{Romans 8:28, KJV, NIV}` shows the King James text beside a NIV column that opens the passage on your Bible website. Separate the translations with commas.
+- **Strong's underlines sit a touch lower.** The faint dotted line under Strong's words is drawn a little differently. Nothing else changes.
 
-### 1.12.3
+### 1.13.0
 
-- **Pick the bold gloss.** The bold word at the top of a Strong's entry, such as *greediness* for "covetousness", can be chosen like a numbered meaning. **Insert below** bolds it in the inserted line.
-- **Contributing guide.** [CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing and opening a pull request.
-
-### 1.12.2
-
-- **A Strong's entry with only a gloss can be picked.** When an entry has no numbered meanings, such as *trying* in James 1:3, that gloss is a meaning you can choose.
-- **The settings tab names the version** you're running, at the bottom.
-
-### 1.12.1
-
-- **Baking keeps your Strong's choices.** Baking a verse with transliterations or lexicon meanings used to write the plain King James text. The baked text now matches the screen: transliterations in italics, meanings in corner brackets, labelled KJV-Strong's and credited to the STEPBible lexicon. **Refresh baked verses** keeps those choices.
-- **The reference reads KJV-Strong's.** A verse with transliterations or meanings now names the translation in its reference, for example "Proverbs 3:5 (KJV-Strong's)". Hover it for the STEPBible credit.
-- **The 1.12.0 notes show up.** The release notes that were missing from the 1.12.0 update are included.
-
-### 1.12.0
-
-- **Strong's numbers and the STEPBible lexicon on King James verses.** Put the cursor in a verse and run **Toggle Strong's on this verse**, or click the Strong's button next to the verse controls. Hover a word for its Strong's number, transliteration, lemma, gloss and definition. Click it to show the transliteration, or pick one of its meanings to show in the verse.
+- **Bake one passage from its controls.** Hover a live verse in Live Preview and click the lock button to turn it into a baked Bible block, keeping its formatting and Strong's choices.
+- **Obsidian starts faster.** Saved verses are no longer all read at startup; opening a note reads only the verses in it.
+- **Baking keeps notes intact.** A verse in the middle of a line is baked onto its own lines, and verses in places that can't hold a Bible block, such as code, headings and tables, are left alone.
 
 [Release notes on GitHub](https://github.com/kilrkrow/obsidian-bible-verse/releases) · [Full changelog](CHANGELOG.md)
 
