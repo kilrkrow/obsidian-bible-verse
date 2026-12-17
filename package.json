@@ -8,7 +8,8 @@
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:capture": "node test/fixtures/capture.mjs"
+    "test:capture": "node test/fixtures/capture.mjs",
+    "version": "node version-bump.mjs"
   },
   "keywords": [
     "obsidian",
