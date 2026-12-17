@@ -43,10 +43,16 @@ that version (`1.13.1`, never `v1.13.1`) with `main.js`, `manifest.json` and
 2. Update `## What's new in x.y` in `README.md`, run `npm test` and
    `npm run build`, and commit everything with the rebuilt `main.js`.
 3. Open the pull request and merge it into `main`.
-4. Publish the release on `main`, named and tagged with the manifest version:
-   `gh api repos/kilrkrow/obsidian-bible-verse/releases -f tag_name=1.13.1 -f target_commitish=main -f name=1.13.1 -f body="…"`.
-   Do not attach files. `release.yml` checks the tag matches `manifest.json`,
-   builds, attests and uploads the three assets.
+4. Publish it. Any one of these runs `.github/workflows/release.yml`, which
+   checks that the tag equals `manifest.json`, is in `versions.json`, has a
+   `CHANGELOG.md` section and is on `main`, then builds, attests and publishes
+   the release with the three assets and the changelog section as notes:
+   - **Actions -> Release -> Run workflow** on `main` (no typing; it releases
+     the version `manifest.json` names), or `gh workflow run release.yml --ref main`.
+   - Push a bare version tag: `git tag 1.13.1 origin/main && git push origin 1.13.1`.
+   - Releases -> Draft a new release -> tag `1.13.1`, target `main`, Publish,
+     with no files attached.
+   Never use a `v` tag; the workflow refuses it, and Obsidian would not find it.
 5. Check it: the Release run succeeded, the release is published (not a
    draft) with all three assets, and the Listing check run that follows it
    passed.
