@@ -181,8 +181,7 @@ export function assembleChapterText(
 // ── ESV API (api.esv.org) formatting ────────────────────────────────────────
 // The ESV path is separate from HelloAO: verse numbers are a request param
 // (returned as [n] markers) and the text is post-processed client-side.
-// Note: the ESV API has no notion of our "paragraph sections" flag, so `para`
-// does not affect ESV output.
+// With "paragraph sections" on, the ESV's own paragraph breaks are kept.
 
 /** Static ESV query params (everything except `q` and `include-verse-numbers`). */
 export const ESV_TEXT_PARAMS: Record<string, string> = {
@@ -214,8 +213,8 @@ export function buildEsvParams(query: string): URLSearchParams {
  * Post-process the ESV API's `passages` array into display text.
  *
  * The ESV API returns text with its own poetry / paragraph line breaks. We
- * collapse ALL whitespace to single spaces and re-segment on the "[n]" verse
- * markers, so `nl` / `no-nl` behave exactly like the HelloAO translations.
+ * keep its paragraph breaks when `paragraphBreaks` is on, collapse all other
+ * whitespace to single spaces and re-segment on the "[n]" verse markers, so `nl` / `no-nl` behave exactly like the HelloAO translations.
  * This is whitespace-only reformatting plus optional verse-number omission —
  * both permitted by the ESV API terms; the words themselves are never changed.
  * Canonical superscriptions (e.g. "A Psalm of David.") are preserved.
@@ -224,15 +223,28 @@ export function buildEsvParams(query: string): URLSearchParams {
  */
 export function formatEsvPassageText(
   passages: string[],
-  settings: { showVerseNumbers: boolean; verseNewLine: boolean }
+  settings: { showVerseNumbers: boolean; verseNewLine: boolean; paragraphBreaks?: boolean }
 ): string {
-  const text = passages.join(" ").replace(/\s+/g, " ").trim();
-
   const sep = settings.verseNewLine ? "\n" : " ";
-  return text
-    .replace(/\s*\[(\d+)\]\s*/g, (_m: string, n: string, offset: number) => {
-      const prefix = offset === 0 ? "" : sep;
-      return settings.showVerseNumbers ? `${prefix}${n}. ` : prefix;
-    })
-    .trim();
+  const formatChunk = (chunk: string): string =>
+    chunk
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/\s*\[(\d+)\]\s*/g, (_m: string, n: string, offset: number) => {
+        const prefix = offset === 0 ? "" : sep;
+        return settings.showVerseNumbers ? `${prefix}${n}. ` : prefix;
+      })
+      .trim();
+
+  // With paragraph sections on, keep the ESV's own paragraph breaks (a blank
+  // line in its text output) instead of collapsing a long passage into one block.
+  if (settings.paragraphBreaks) {
+    return passages
+      .join("\n\n")
+      .split(/\n[ \t]*\n/)
+      .map(formatChunk)
+      .filter((p) => p.length > 0)
+      .join("\n\n");
+  }
+  return formatChunk(passages.join(" "));
 }

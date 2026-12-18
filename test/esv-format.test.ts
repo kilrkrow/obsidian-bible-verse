@@ -41,3 +41,27 @@ describe("ESV formatting matrix", () => {
     expect(blocks.join("\n")).toMatchSnapshot();
   });
 });
+
+describe("ESV paragraph sections", () => {
+  it("keeps the ESV's own paragraph breaks when paragraph sections are on", () => {
+    const passages = loadPassages("luke_19_27-30");
+    const text = formatEsvPassageText(passages, {
+      showVerseNumbers: true,
+      verseNewLine: false,
+      paragraphBreaks: true,
+    });
+    expect(text.split("\n\n")).toHaveLength(2);
+    expect(text.startsWith("27. ")).toBe(true);
+    expect(text.split("\n\n")[1].startsWith("28. ")).toBe(true);
+  });
+
+  it("stays one block when paragraph sections are off", () => {
+    const passages = loadPassages("luke_19_27-30");
+    const text = formatEsvPassageText(passages, {
+      showVerseNumbers: true,
+      verseNewLine: false,
+      paragraphBreaks: false,
+    });
+    expect(text.includes("\n")).toBe(false);
+  });
+});
