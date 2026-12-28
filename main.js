@@ -110,6 +110,10 @@ var DEFAULT_SETTINGS = {
   paragraphBreaks: false,
   helperMode: true,
   esvApiKey: "",
+  youversionAppKey: "",
+  youversionBibles: [],
+  youversionLanguages: [],
+  youversionCodes: {},
   nativeCalloutType: "quote",
   showWhatsNew: true,
   lastSeenVersion: "",
@@ -360,6 +364,12 @@ var HELLOAO_TRANSLATIONS = [
   { id: "eng_msb", name: "Majority Standard Bible (MSB)", abbreviation: "MSB", mode: "text", provider: "helloao" },
   { id: "eng_gnv", name: "Geneva Bible 1599 (GNV)", abbreviation: "GNV", mode: "text", provider: "helloao" },
   { id: "eng_ojb", name: "Orthodox Jewish Bible (OJB)", abbreviation: "OJB", mode: "text", provider: "helloao" },
+  // Portuguese (HelloAO)
+  { id: "por_blj", name: "Bíblia Livre (BLJ)", abbreviation: "BLJ", mode: "text", provider: "helloao" },
+  { id: "por_bsl", name: "Bíblia Portuguesa Mundial (BSL)", abbreviation: "BSL", mode: "text", provider: "helloao" },
+  { id: "por_onbv", name: "Nova Bíblia Viva (ONBV)", abbreviation: "ONBV", mode: "text", provider: "helloao" },
+  { id: "por_blt", name: "Bíblia Livre Para Todos, NT only (BLT)", abbreviation: "BLT", mode: "text", provider: "helloao" },
+  { id: "por_tft", name: "Tradução para Tradutores, NT only (TFT)", abbreviation: "TFT", mode: "text", provider: "helloao" },
   // API-key translation (ESV API)
   { id: "ESV", name: "English Standard Version (ESV)", abbreviation: "ESV", mode: "apiKeyText", provider: "esv" },
   // Link-only translations (restricted licensing; no feasible inline-text path)
@@ -1615,14 +1625,18 @@ var VerseCache = class {
   async lookup(translation, reference, nl = false, vn = true, pb = false) {
     const k = this.key(translation, reference, nl, vn, pb);
     const hit = this.cache.get(k);
-    if (hit)
+    if (hit && !(hit.expiresAt && Date.now() > hit.expiresAt))
       return hit;
+    if (hit)
+      this.cache.delete(k);
     let pending = this.reading.get(k);
     if (!pending) {
       pending = this.readEntry(k).finally(() => this.reading.delete(k));
       this.reading.set(k, pending);
     }
-    const entry = await pending;
+    let entry = await pending;
+    if (entry && entry.expiresAt && Date.now() > entry.expiresAt)
+      entry = null;
     const current = this.cache.get(k);
     if (current)
       return current;
@@ -1646,7 +1660,12 @@ var VerseCache = class {
    */
   get(translation, reference, nl = false, vn = true, pb = false) {
     var _a;
-    return (_a = this.cache.get(this.key(translation, reference, nl, vn, pb))) != null ? _a : null;
+    const entry = (_a = this.cache.get(this.key(translation, reference, nl, vn, pb))) != null ? _a : null;
+    return entry && entry.expiresAt && Date.now() > entry.expiresAt ? null : entry;
+  }
+  /** Keep a verse for this session only, without writing it to disk */
+  remember(entry, nl = false, vn = true, pb = false) {
+    this.cache.set(this.key(entry.translation, entry.reference, nl, vn, pb), entry);
   }
   /** Store a verse in the cache */
   async set(entry, nl = false, vn = true, pb = false) {
@@ -4533,6 +4552,34 @@ var BibleVerseSettingTab = class extends import_obsidian4.PluginSettingTab {
       },
       {
         type: "group",
+        heading: "YouVersion",
+        items: [
+          {
+            name: "YouVersion App Key",
+            desc: "Your app's key from platform.youversion.com",
+            render: (setting) => {
+              setting.addText(
+                (text) => text.setPlaceholder("App Key").setValue(this.plugin.settings.youversionAppKey).onChange(async (value) => {
+                  this.plugin.settings.youversionAppKey = value.trim();
+                  await this.plugin.saveSettings();
+                })
+              );
+              maskInput(setting);
+            }
+          },
+          {
+            name: "YouVersion versions",
+            desc: "Choose from the languages available to your key",
+            render: (setting) => {
+              setting.addButton(
+                (btn) => btn.setButtonText("Choose languages").onClick(() => void this.plugin.reloadYouVersionBibles())
+              );
+            }
+          }
+        ]
+      },
+      {
+        type: "group",
         heading: "Data source and licensing",
         items: [
           {
@@ -4740,6 +4787,19 @@ var BibleVerseSettingTab = class extends import_obsidian4.PluginSettingTab {
         this.plugin.refreshLivePreview();
       })
     ).then(maskInput);
+    new import_obsidian4.Setting(containerEl).setName("YouVersion").setHeading();
+    new import_obsidian4.Setting(containerEl).setName("YouVersion App Key").setDesc("Your app's key from platform.youversion.com").addText(
+      (text) => text.setPlaceholder("App Key").setValue(this.plugin.settings.youversionAppKey).onChange(async (value) => {
+        this.plugin.settings.youversionAppKey = value.trim();
+        await this.plugin.saveSettings();
+      })
+    ).then(maskInput);
+    new import_obsidian4.Setting(containerEl).setName("YouVersion versions").setDesc("Choose from the languages available to your key").addButton(
+      (btn) => btn.setButtonText("Choose languages").onClick(async () => {
+        await this.plugin.reloadYouVersionBibles();
+        this.renderLegacy();
+      })
+    );
     new import_obsidian4.Setting(containerEl).setName("Data source and licensing").setHeading();
     buildLicensingInfo(containerEl);
     new import_obsidian4.Setting(containerEl).setName("Feedback").setHeading();
@@ -6790,7 +6850,7 @@ ${text}` } });
     } catch (e) {
       console.error("Bible Verse Live Preview: fetch failed", e);
       container.empty();
-      renderError(container, `Could not load ${formatReference(ref)}.`);
+      renderError(container, `Could not load ${formatReference(ref)}. ${(e == null ? void 0 : e.message) || e}`);
       this.attachShiftControls(container, view);
     }
   }
@@ -6967,6 +7027,261 @@ function getEffectiveMode(def, esvApiKey) {
   return "linkOnly";
 }
 
+// src/youversion.ts
+var YOUVERSION_BASE = "https://api.youversion.com/v1";
+async function youVersionRequest(path, appKey, extraHeaders) {
+  const response = await (0, import_obsidian10.requestUrl)({
+    url: `${YOUVERSION_BASE}${path}`,
+    headers: { "X-YVP-App-Key": appKey, "Cache-Control": "no-cache", "Pragma": "no-cache", ...extraHeaders },
+    throw: false
+  });
+  if (response.status === 200 || response.status === 204)
+    return response;
+  const reason = {
+    401: "App Key not recognized",
+    403: "license for this version not accepted in the YouVersion portal",
+    404: "passage or version not found",
+    429: "rate limit reached; try again later"
+  }[response.status] || "API error";
+  throw new Error(`YouVersion: ${reason} (${response.status})`);
+}
+async function fetchYouVersionBibles(appKey) {
+  const bibles = [];
+  let token = "";
+  do {
+    const page = token ? `&page_token=${encodeURIComponent(token)}` : "";
+    const response = await youVersionRequest(`/bibles?language_ranges%5B%5D=*&page_size=99${page}`, appKey);
+    if (response.status === 204)
+      break;
+    const body = response.json;
+    for (const b of body.data || []) {
+      bibles.push({
+        id: b.id,
+        abbreviation: b.localized_abbreviation || b.abbreviation || `YV${b.id}`,
+        title: b.localized_title || b.title || `Bible ${b.id}`,
+        copyright: b.copyright || b.promotional_content || "",
+        englishAbbreviation: b.abbreviation || "",
+        language: String(b.language_tag || "und").split("-")[0].toLowerCase()
+      });
+    }
+    token = body.next_page_token || "";
+  } while (token);
+  return bibles;
+}
+async function fetchYouVersionLanguageNames(appKey) {
+  const names = /* @__PURE__ */ new Map();
+  try {
+    let token = "";
+    do {
+      const page = token ? `&page_token=${encodeURIComponent(token)}` : "";
+      const response = await youVersionRequest(`/languages?bibles_available=true&fields%5B%5D=id&fields%5B%5D=localized_name&page_size=*${page}`, appKey, { "Accept-Language": "en" });
+      if (response.status === 204)
+        break;
+      const body = response.json;
+      for (const l of body.data || []) {
+        if (!l.id || !l.localized_name)
+          continue;
+        const id = String(l.id).toLowerCase();
+        const primary = id.split("-")[0];
+        if (id === primary || !names.has(primary))
+          names.set(primary, l.localized_name);
+      }
+      token = body.next_page_token || "";
+    } while (token);
+  } catch (e) {
+    console.warn("Bible Verse: could not fetch YouVersion language names", e);
+  }
+  return names;
+}
+function registerYouVersionBibles(bibles, savedCodes) {
+  for (let i = HELLOAO_TRANSLATIONS.length - 1; i >= 0; i--) {
+    if (HELLOAO_TRANSLATIONS[i].provider === "youversion") {
+      delete HELLOAO_ABBREV[HELLOAO_TRANSLATIONS[i].id];
+      HELLOAO_TRANSLATIONS.splice(i, 1);
+    }
+  }
+  const list = Array.isArray(bibles) ? bibles : [];
+  const codes = { ...savedCodes || {} };
+  const used = new Set(HELLOAO_TRANSLATIONS.map((t) => t.abbreviation.toUpperCase()));
+  for (const word of ["BAKE", "NL", "V", "PARA", "NCO", "STRONGS", "CALLOUT", "SIDEBAR", "BLOCKQUOTE", "INLINE"])
+    used.add(word);
+  for (const code of Object.values(codes))
+    used.add(code);
+  const clean = (value) => String(value || "").normalize("NFD").replace(/[^A-Za-z0-9_]/g, "").toUpperCase();
+  const rank = (b) => !b.language || b.language === "pt" ? 0 : 1;
+  for (const b of [...list].sort((x, y) => rank(x) - rank(y))) {
+    let abbr = codes[b.id];
+    if (!abbr) {
+      abbr = clean(b.abbreviation) || clean(b.englishAbbreviation) || `YV${b.id}`;
+      if (!/^[A-Z]/.test(abbr))
+        abbr = `YV${abbr}`;
+      if (used.has(abbr))
+        abbr = `${abbr}YV`;
+      if (used.has(abbr))
+        abbr = `${abbr}${b.id}`;
+      used.add(abbr);
+      codes[b.id] = abbr;
+    }
+    const id = `yv_${b.id}`;
+    HELLOAO_TRANSLATIONS.push({ id, name: `${b.title} (${abbr}, YouVersion)`, abbreviation: abbr, mode: "text", provider: "youversion", bibleId: b.id, copyright: b.copyright });
+    HELLOAO_ABBREV[id] = abbr;
+    BIBLE_COM_TRANSLATION_IDS[abbr] = b.id;
+  }
+  return codes;
+}
+function languageName(code) {
+  try {
+    const name = new Intl.DisplayNames(["en"], { type: "language" }).of(code);
+    if (name.toLowerCase() === code.toLowerCase())
+      return `Name not available: ${code}`;
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  } catch (e) {
+    return code;
+  }
+}
+function parseYouVersionHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const items = [];
+  let verse = null;
+  let newParagraph = false;
+  let newLine = false;
+  const walk = (node) => {
+    if (node.nodeType === 3) {
+      const text = node.textContent.replace(/\s+/g, " ");
+      if (!verse || !text.trim())
+        return;
+      if (newLine && verse.content.length > 0)
+        verse.content.push({ lineBreak: true });
+      newLine = false;
+      newParagraph = false;
+      verse.buffer += text;
+      return;
+    }
+    if (node.nodeType !== 1)
+      return;
+    const classes = node.classList;
+    if (classes.contains("yv-v")) {
+      flush();
+      if (newParagraph && items.length > 0)
+        items.push({ type: "paragraph" });
+      newParagraph = false;
+      newLine = false;
+      verse = { type: "verse", number: parseInt(node.getAttribute("v"), 10), content: [], buffer: "" };
+      items.push(verse);
+      return;
+    }
+    const name = node.getAttribute("class") || "";
+    if (classes.contains("yv-vlbl") || classes.contains("yv-n") || classes.contains("yv-h") || /(^|\s)(s\d?|ms\d?|mr|r|d|sp)(\s|$)/.test(name))
+      return;
+    if (node.tagName === "DIV" || node.tagName === "P") {
+      flush();
+      if (/(^|\s)q[a-z]?\d?(\s|$)/.test(name))
+        newLine = true;
+      else if (/(^|\s)(p|m|pi\d?|mi|nb|pc|b|li\d?)(\s|$)/.test(name))
+        newParagraph = true;
+    }
+    node.childNodes.forEach(walk);
+  };
+  function flush() {
+    if (verse && verse.buffer.trim())
+      verse.content.push(verse.buffer.replace(/\s+/g, " ").trim());
+    if (verse)
+      verse.buffer = "";
+  }
+  walk(doc.body);
+  flush();
+  return { items, plain: (doc.body.textContent || "").replace(/\s+/g, " ").trim() };
+}
+function cacheExpiry(headers) {
+  const key = Object.keys(headers || {}).find((k) => k.toLowerCase() === "cache-control");
+  const value = key ? String(headers[key]).toLowerCase() : "";
+  const maxAge = /max-age=(\d+)/.exec(value);
+  if (!maxAge || /no-store|no-cache/.test(value) || Number(maxAge[1]) === 0)
+    return null;
+  return Date.now() + Number(maxAge[1]) * 1e3;
+}
+async function fetchYouVersionPassage(ref, def, appKey, settings) {
+  const usfm = USFM_CODES[ref.book];
+  if (!usfm)
+    throw new Error(`Unknown book: ${ref.book}`);
+  const refStr = formatReference(ref);
+  const requested = computeRequestedVerses(ref);
+  let passageId = `${usfm}.${ref.chapter}`;
+  if (requested) {
+    const first = Math.min(...requested);
+    const last = Math.max(...requested);
+    passageId += first === last ? `.${first}` : `.${first}-${last}`;
+  }
+  const response = await youVersionRequest(`/bibles/${def.bibleId}/passages/${passageId}?format=html&include_headings=false&include_notes=false`, appKey);
+  if (response.status === 204)
+    throw new Error(`No verses found for ${refStr}`);
+  const { items, plain } = parseYouVersionHtml(response.json.content || "");
+  const text = items.length > 0 ? assembleChapterText(items, requested, ref.startVerse, settings) : plain;
+  if (!text)
+    throw new Error(`No verses found for ${refStr}`);
+  return {
+    entry: {
+      reference: refStr,
+      translation: def.abbreviation,
+      bibleId: def.id,
+      text,
+      copyright: def.copyright || `${def.name}. YouVersion Platform.`,
+      requireAttribution: true,
+      fetchedAt: Date.now()
+    },
+    expiresAt: cacheExpiry(response.headers)
+  };
+}
+
+var YouVersionLanguageModal = class extends import_obsidian12.Modal {
+  constructor(app, languages, selected, onDone) {
+    super(app);
+    this.languages = languages;
+    this.selected = new Set(selected);
+    this.onDone = onDone;
+    this.result = null;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h3", { text: "YouVersion Bible languages" });
+    const filter = contentEl.createEl("input", { type: "text", placeholder: "Filter languages" });
+    filter.style.width = "100%";
+    const list = contentEl.createDiv();
+    list.style.maxHeight = "50vh";
+    list.style.overflowY = "auto";
+    list.style.margin = "0.75em 0";
+    const rows = this.languages.map(({ code, name, count }) => {
+      const row = list.createEl("label");
+      row.style.display = "block";
+      row.style.padding = "0.2em 0";
+      const box = row.createEl("input", { type: "checkbox" });
+      box.checked = this.selected.has(code);
+      box.addEventListener("change", () => box.checked ? this.selected.add(code) : this.selected.delete(code));
+      row.createSpan({ text: ` ${name} (${count})` });
+      return { row, text: `${name} ${code}`.toLowerCase() };
+    });
+    filter.addEventListener("input", () => {
+      const query = filter.value.trim().toLowerCase();
+      for (const { row, text } of rows)
+        row.style.display = text.includes(query) ? "block" : "none";
+    });
+    const load = contentEl.createEl("button", { text: "Load versions", cls: "mod-cta" });
+    load.addEventListener("click", () => {
+      const chosen = this.languages.map((l) => l.code).filter((code) => this.selected.has(code));
+      if (chosen.length === 0) {
+        new import_obsidian12.Notice("Select at least one language.");
+        return;
+      }
+      this.result = chosen;
+      this.close();
+    });
+  }
+  onClose() {
+    this.contentEl.empty();
+    this.onDone(this.result);
+  }
+};
+
 // src/whats-new.ts
 var MAX_RELEASES_SHOWN = 5;
 var HEADING = /^##\s+\[?v?(\d+\.\d+\.\d+)\]?(?:\s*[—–-]\s*(.+?))?\s*$/;
@@ -7093,7 +7408,8 @@ var BibleVersePlugin = class extends import_obsidian12.Plugin {
     this.registerEditorSuggest(new BibleReferenceSuggest(this.app, this));
     this.registerEditorExtension(buildViewPlugin(this));
     this.registerMarkdownCodeBlockProcessor("bible", this.codeBlockProcessor.bind(this));
-    this.addSettingTab(new BibleVerseSettingTab(this.app, this));
+    this.settingTab = new BibleVerseSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
     this.app.workspace.onLayoutReady(() => void this.maybeShowWhatsNew());
     this.addCommand({
       id: "bake-current-note",
@@ -7561,6 +7877,8 @@ var BibleVersePlugin = class extends import_obsidian12.Plugin {
     const saved = await this.loadData();
     this.hadSavedData = saved !== null && saved !== void 0;
     this.settings = settingsFromSaved(saved);
+    const codes = registerYouVersionBibles(this.settings.youversionBibles, this.settings.youversionCodes);
+    this.settings.youversionCodes = codes;
   }
   updateStyles() {
     activeDocument.body.style.setProperty(
@@ -7671,6 +7989,68 @@ var BibleVersePlugin = class extends import_obsidian12.Plugin {
       return null;
     }
   }
+  async youVersionVerse(ref, def, settings) {
+    const format = [settings.verseNewLine, settings.showVerseNumbers, settings.paragraphBreaks];
+    const cached = await this.cache.lookup(def.abbreviation, formatReference(ref), ...format);
+    if (cached)
+      return cached;
+    if (!this.settings.youversionAppKey)
+      throw new Error("YouVersion: enter your App Key in the settings");
+    let result;
+    try {
+      result = await fetchYouVersionPassage(ref, def, this.settings.youversionAppKey, settings);
+    } catch (e) {
+      new import_obsidian12.Notice(e.message);
+      throw e;
+    }
+    const { entry, expiresAt } = result;
+    if (expiresAt) {
+      entry.expiresAt = expiresAt;
+      try {
+        await this.cache.set(entry, ...format);
+      } catch (e) {
+        console.warn("Bible Verse: Failed to cache verse", e);
+      }
+    } else {
+      this.cache.remember(entry, ...format);
+    }
+    return entry;
+  }
+  async reloadYouVersionBibles() {
+    if (!this.settings.youversionAppKey) {
+      new import_obsidian12.Notice("Enter your YouVersion App Key first.");
+      return;
+    }
+    try {
+      const all = await fetchYouVersionBibles(this.settings.youversionAppKey);
+      if (all.length === 0) {
+        new import_obsidian12.Notice("YouVersion: no versions are available for this key.");
+        return;
+      }
+      const names = await fetchYouVersionLanguageNames(this.settings.youversionAppKey);
+      const counts = /* @__PURE__ */ new Map();
+      for (const b of all)
+        counts.set(b.language, (counts.get(b.language) || 0) + 1);
+      const languages = [...counts].map(([code, count]) => ({ code, count, name: names.get(code) || languageName(code) })).sort((x, y) => x.name.localeCompare(y.name, "en"));
+      const chosen = await new Promise((resolve) => new YouVersionLanguageModal(this.app, languages, [], resolve).open());
+      if (!chosen)
+        return;
+      const bibles = all.filter((b) => chosen.includes(b.language));
+      this.settings.youversionLanguages = chosen;
+      this.settings.youversionBibles = bibles;
+      this.settings.youversionCodes = registerYouVersionBibles(bibles, this.settings.youversionCodes);
+      if (this.settings.defaultTranslation.startsWith("yv_") && !this.findTranslation(this.settings.defaultTranslation)) {
+        this.settings.defaultTranslation = "eng_kjv";
+        new import_obsidian12.Notice("Your default version is no longer in the list; the default is back to KJV.", 1e4);
+      }
+      await this.saveSettings();
+      if (this.settingTab && typeof this.settingTab.update === "function")
+        this.settingTab.update();
+      new import_obsidian12.Notice(`YouVersion: ${bibles.length} version${bibles.length === 1 ? "" : "s"} loaded.`, 8e3);
+    } catch (e) {
+      new import_obsidian12.Notice(e.message);
+    }
+  }
   /**
    * Route a passage fetch to the correct provider based on translation definition.
    */
@@ -7691,7 +8071,17 @@ var BibleVersePlugin = class extends import_obsidian12.Plugin {
       }
       return result;
     }
-    return await this.api.getPassage(ref, translationId, translationAbbr, settings);
+    if ((def == null ? void 0 : def.provider) === "youversion")
+      return await this.youVersionVerse(ref, def, settings);
+    if (translationId.startsWith("yv_"))
+      throw new Error("YouVersion: version not loaded; reload the list in the settings");
+    try {
+      return await this.api.getPassage(ref, translationId, translationAbbr, settings);
+    } catch (e) {
+      if (def)
+        throw e;
+      throw new Error(`Translation "${translationAbbr}" is not in the plugin's list. If it is from YouVersion, load the versions in the settings.`);
+    }
   }
   /**
    * Inline markdown postprocessor: finds {ref} in rendered text and replaces them.
@@ -7954,6 +8344,9 @@ var BibleVersePlugin = class extends import_obsidian12.Plugin {
           copyright: "",
           fetchedAt: Date.now()
         };
+        const yvDef = this.findTranslation(translationId);
+        if ((yvDef == null ? void 0 : yvDef.provider) === "youversion")
+          verse = { ...verse, copyright: yvDef.copyright || `${yvDef.name}. YouVersion Platform.`, requireAttribution: true };
         if (words)
           verse = { ...verse, ...strongsAttribution(verse) };
       } else {
